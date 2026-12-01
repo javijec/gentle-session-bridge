@@ -186,7 +186,27 @@ test("raw relay forwards binary frames in both directions without negotiating", 
   const second = new Promise<Buffer>(resolve => output.once("data", resolve));
   responses.write(Buffer.from([255, 10, 0]));
   assert.deepEqual(await second, Buffer.from([255, 10, 0]));
-  socket.destroy();
+  // Duplex.from treats premature destroy as an AbortError. Close both
+  // halves normally to test a successful relay rather than cancellation.
+  input.end();
+  responses.end();
   await running;
   input.destroy(); output.destroy(); requests.destroy(); responses.destroy();
+});
+
+test("raw relay propagates a transport abort rather than reporting success", { timeout: 5000 }, async () => {
+  const { Duplex } = await import("node:stream");
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const requests = new PassThrough();
+  const responses = new PassThrough();
+  const socket = Duplex.from({ readable: responses, writable: requests });
+  try {
+    const running = relayTransport(socket, input, output);
+    const rejected = assert.rejects(running, { code: "ABORT_ERR" });
+    socket.destroy();
+    await rejected;
+  } finally {
+    input.destroy(); output.destroy(); requests.destroy(); responses.destroy();
+  }
 });
