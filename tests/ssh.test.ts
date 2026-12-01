@@ -78,9 +78,18 @@ test("watch reconnects with last cursor without replaying already delivered even
     const client = await IpcClient.connect(id);
     connections++;
     if (connections === 1) {
-      // Produce an event after subscription, then drop the client.
-      setTimeout(() => transcript.agent(true), 50);
-      setTimeout(() => { client.close(); transcript.agent(false); }, 100);
+      const subscribe = client.subscribe.bind(client);
+      client.subscribe = async (after, handler) => {
+        const ok = await subscribe(after, handler);
+        if (ok) {
+          transcript.agent(true);
+          // Ping is a barrier: the first event has been delivered before disconnection.
+          await client.ping();
+          client.close();
+          transcript.agent(false);
+        }
+        return ok;
+      };
     }
     return client;
   }, life.instanceId, undefined, {
@@ -90,4 +99,15 @@ test("watch reconnects with last cursor without replaying already delivered even
   assert.equal(connections, 2);
   assert.equal(snapshots, 1);
   assert.deepEqual(received, [1, 2]);
+});
+
+test("watch reports initial failure locally and caps consecutive reconnect attempts", async () => {
+  let attempts = 0;
+  const connect = async () => { attempts++; throw new Error("connection refused"); };
+  const sink = { snapshot: async () => {}, event: () => {} };
+  await assert.rejects(watchSession(connect, "id", undefined, sink), /connection refused/);
+  assert.equal(attempts, 1);
+  attempts = 0;
+  await assert.rejects(watchSession(connect, "id", undefined, sink, { retries: 2, delayMs: 1 }), /connection refused/);
+  assert.equal(attempts, 3);
 });
