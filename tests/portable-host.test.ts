@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createConnection, type Socket } from "node:net";
 import { securePipeServer, securePipeConnect } from "../src/pipe-security.ts";
@@ -19,18 +20,18 @@ import { sshArgs } from "../src/ssh.ts";
 
 test("host publishes and accepts an authenticated local client on the native transport", { timeout: 90000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), "gsb-portable-"));
-  const previousAppData = process.env.LOCALAPPDATA;
-  if (process.platform === "win32") process.env.LOCALAPPDATA = root;
+  const previousStateRoot = process.env.GENTLE_BRIDGE_WINDOWS_STATE_ROOT;
+  if (process.platform === "win32") process.env.GENTLE_BRIDGE_WINDOWS_STATE_ROOT = join(root, "bridge-state");
   let server: IpcServer | undefined;
   t.after(async () => {
     try { await server?.close(); }
     finally {
-      if (previousAppData === undefined) delete process.env.LOCALAPPDATA;
-      else process.env.LOCALAPPDATA = previousAppData;
+      if (previousStateRoot === undefined) delete process.env.GENTLE_BRIDGE_WINDOWS_STATE_ROOT;
+      else process.env.GENTLE_BRIDGE_WINDOWS_STATE_ROOT = previousStateRoot;
       rmSync(root, { recursive: true, force: true });
     }
   });
-  const registry = new SessionRegistry(join(root, "sessions"));
+  const registry = process.platform === "win32" ? new SessionRegistry() : new SessionRegistry(join(root, "sessions"));
   const life = createSessionLifecycle();
   const transcript = new Transcript(life.instanceId);
   let sent = 0;
@@ -115,4 +116,22 @@ test("Windows ACL checks work without PowerShell module autoload and reject inhe
   assert.throws(() => assertWindowsPrivate(file, true), /Expected a directory/);
   assert.equal(readFileSync(file, "utf8"), "fixture", "Existing file must not be replaced or modified");
   assertWindowsPrivate(privateDir, true); // Existing private directories remain valid.
+});
+
+test("Windows host and CLI resolve the same known folder despite launcher LOCALAPPDATA redirection", { skip: process.platform !== "win32", timeout: 45000 }, t => {
+  const root = mkdtempSync(join(tmpdir(), "gsb-known-folder-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const moduleUrl = new URL("../src/platform.ts", import.meta.url).href;
+  const code = "import { windowsStateRoot } from " + JSON.stringify(moduleUrl) + "; console.log(windowsStateRoot());";
+  const env = { ...process.env };
+  delete env.GENTLE_BRIDGE_WINDOWS_STATE_ROOT;
+  const resolve = (environment: NodeJS.ProcessEnv) => execFileSync(process.execPath,
+    ["--experimental-strip-types", "--input-type=module", "-e", code],
+    { env: environment, encoding: "utf8", timeout: 15000, windowsHide: true }).trim();
+  const canonical = resolve(env);
+  const redirected = join(root, "gentle-shell", "install", "state");
+  mkdirSync(redirected, { recursive: true });
+  assert.equal(resolve({ ...env, LOCALAPPDATA: redirected }), canonical);
+  assert.notEqual(canonical, join(redirected, "gentle-session-bridge"));
+  assert.equal(resolve({ ...env, LOCALAPPDATA: redirected, GENTLE_BRIDGE_WINDOWS_STATE_ROOT: root }), root);
 });

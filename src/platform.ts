@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, lstatSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, win32 } from "node:path";
 
 export type HostPlatform = "linux" | "darwin" | "win32";
@@ -12,10 +11,20 @@ export function hostPlatform(): HostPlatform {
   return platform;
 }
 export function localTransport(): LocalTransport { return hostPlatform() === "win32" ? "pipe" : "unix"; }
+let windowsKnownStateRoot: string | undefined;
+/** Shared per-user location, independent of a launcher's redirected LOCALAPPDATA. */
 export function windowsStateRoot(): string {
-  const root = process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");
-  if (!win32.isAbsolute(root)) throw new Error("LOCALAPPDATA must be absolute");
-  return join(root, "gentle-session-bridge");
+  const override = process.env.GENTLE_BRIDGE_WINDOWS_STATE_ROOT;
+  if (override !== undefined) {
+    if (!win32.isAbsolute(override)) throw new Error("GENTLE_BRIDGE_WINDOWS_STATE_ROOT must be absolute");
+    return win32.normalize(override);
+  }
+  if (windowsKnownStateRoot !== undefined) return windowsKnownStateRoot;
+  // The Windows shell resolves the user's known folder, not the process environment.
+  // Fail closed if it cannot be resolved; do not fall back to a sandboxed LOCALAPPDATA.
+  const root = powershell("[Console]::WriteLine([System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::LocalApplicationData))");
+  if (!root || !win32.isAbsolute(root)) throw new Error("Cannot resolve the Windows LocalApplicationData known folder");
+  return windowsKnownStateRoot = win32.join(root, "gentle-session-bridge");
 }
 export function psQuote(value: string): string {
   if (/[\x00-\x1f\x7f]/.test(value)) throw new Error("Invalid PowerShell argument");
