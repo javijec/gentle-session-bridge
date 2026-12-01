@@ -3,6 +3,11 @@ import { test } from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createConnection } from "node:net";
+import { securePipeServer, securePipeConnect } from "../src/pipe-security.ts";
+import { socketPath } from "../src/socket-path.ts";
 import { SessionRegistry } from "../src/registry.ts";
 import { createSessionLifecycle } from "../src/session.ts";
 import { localTransport } from "../src/platform.ts";
@@ -14,7 +19,17 @@ import { sshArgs } from "../src/ssh.ts";
 
 test("host publishes and accepts an authenticated local client on the native transport", { timeout: 90000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), "gsb-portable-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const previousAppData = process.env.LOCALAPPDATA;
+  if (process.platform === "win32") process.env.LOCALAPPDATA = root;
+  let server: IpcServer | undefined;
+  t.after(async () => {
+    try { await server?.close(); }
+    finally {
+      if (previousAppData === undefined) delete process.env.LOCALAPPDATA;
+      else process.env.LOCALAPPDATA = previousAppData;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   const registry = new SessionRegistry(join(root, "sessions"));
   const life = createSessionLifecycle();
   const transcript = new Transcript(life.instanceId);
@@ -22,8 +37,7 @@ test("host publishes and accepts an authenticated local client on the native tra
   const control = new SessionControl({ isIdle: () => true, hasPendingMessages: () => false,
     sendPrompt: text => { sent++; transcript.message("end", { role: "user", content: text, timestamp: 1 }); }, abort: () => {} });
   control.setEnabled(true);
-  const server = await IpcServer.start(life.instanceId, undefined, transcript, control);
-  t.after(() => server.close());
+  server = await IpcServer.start(life.instanceId, undefined, transcript, control);
   registry.publish(life, { sessionId: "portable-host", cwd: process.cwd(), model: null, status: "idle", transport: localTransport() });
   assert.equal(registry.list()[0]?.transport, localTransport());
   const client = await IpcClient.connect(life.instanceId);
@@ -47,4 +61,37 @@ test("Windows SSH command uses encoded PowerShell and native argument paths", ()
   const decoded = Buffer.from(command.split(" ").at(-1)!, "base64").toString("utf16le");
   assert.ok(decoded.includes('C:\\Users\\a b\\src\\cli.ts'));
   assert.ok(decoded.includes("UseShellExecute=$false"));
+});
+
+test("PSK IPC authenticates both sides and rejects wrong keys and plaintext", { timeout: 15000 }, async t => {
+  const id = createSessionLifecycle().instanceId;
+  const path = socketPath(id);
+  const key = randomBytes(32);
+  let accepted = 0;
+  const server = securePipeServer(id, key, socket => {
+    accepted++;
+    socket.end("authenticated");
+  });
+  server.on("tlsClientError", (_error, socket) => socket.destroy());
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  server.listen(path);
+  await once(server, "listening");
+  const wrong = securePipeConnect(path, id, randomBytes(32));
+  t.after(() => wrong.destroy());
+  await once(wrong, "error");
+  assert.equal(accepted, 0);
+  const plain = createConnection(path);
+  plain.on("error", () => {});
+  const closed = new Promise<void>(resolve => plain.once("close", () => resolve()));
+  t.after(() => plain.destroy());
+  plain.write("plaintext hello not allowed\n");
+  await closed;
+  assert.equal(accepted, 0);
+  const good = securePipeConnect(path, id, key);
+  t.after(() => good.destroy());
+  await once(good, "secureConnect");
+  assert.equal(good.authorized, true);
+  const [data] = await once(good, "data");
+  assert.equal(String(data), "authenticated");
+  assert.equal(accepted, 1);
 });

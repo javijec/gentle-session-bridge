@@ -20,6 +20,7 @@ export class IpcServer {
   readonly control: SessionControl | undefined;
   private readonly server: Server;
   private readonly clients = new Set<Socket>();
+  private readonly rawConnections = new Set<Socket>();
   private closing: Promise<void> | undefined;
 
   private constructor(instanceId: string, onError: (error: Error) => void, transcript: Transcript, control?: SessionControl) {
@@ -34,6 +35,11 @@ export class IpcServer {
       try { this.server = securePipeServer(instanceId, key, socket => this.accept(socket)); }
       catch (error) { removePipeKey(instanceId); throw error; }
       this.server.maxConnections = MAX_CLIENTS;
+      this.server.on("connection", socket => {
+        this.rawConnections.add(socket);
+        socket.once("close", () => this.rawConnections.delete(socket));
+      });
+      this.server.on("tlsClientError", (_error, socket: Socket) => socket.destroy());
     } else this.server = createServer((socket) => this.accept(socket));
     this.server.on("error", onError);
   }
@@ -48,14 +54,14 @@ export class IpcServer {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     try {
-    await new Promise<void>((resolve, reject) => {
-      const onFailure = (error: Error) => reject(error);
-      ipc.server.once("error", onFailure);
-      ipc.server.listen(ipc.path, () => {
-        ipc.server.off("error", onFailure);
-        resolve();
+      await new Promise<void>((resolve, reject) => {
+        const onFailure = (error: Error) => reject(error);
+        ipc.server.once("error", onFailure);
+        ipc.server.listen(ipc.path, () => {
+          ipc.server.off("error", onFailure);
+          resolve();
+        });
       });
-    });
       if (ipc.transport === "unix") secureSocket(ipc.path);
     } catch (error) {
       await ipc.close();
@@ -156,6 +162,7 @@ export class IpcServer {
           }
         });
         for (const socket of this.clients) socket.destroy();
+        for (const socket of this.rawConnections) socket.destroy();
       });
     }
     return this.closing;

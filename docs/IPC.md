@@ -14,3 +14,5 @@ npm run --silent bridge -- ping INSTANCE_ID
 npm run --silent bridge -- connect INSTANCE_ID
 ```
 Replace INSTANCE_ID with the full instanceId from the list. Open a second connect client to the same instance; type ping in each. Type quit in one; the other should still ping and the TUI should remain active. Close the TUI; clients should exit and discovery should no longer list it. Force-kill a disposable TUI, list again and verify its socket is removed. Restart a TUI to confirm a new instance ID. Run the unit/integration suite before declaring this stage validated.
+
+Windows hosting is experimental: it uses a Named Pipe with a per-runtime, ACL-protected random PSK and a PSK-only TLS channel. macOS uses Unix sockets with the same per-user permissions as Linux. The protocol is unchanged after local transport authentication. See [platforms](PLATFORMS.md).

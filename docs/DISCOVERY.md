@@ -1,6 +1,6 @@
 # Local discovery (stage 2)
 
-Linux only for now. The registry lives at `$XDG_STATE_HOME/gentle-session-bridge/sessions` when XDG_STATE_HOME is absolute, otherwise `~/.local/state/gentle-session-bridge/sessions`. The extension and CLI must use the same OS account and environment. Use a trusted user-owned state directory.
+Linux is the validated host; macOS and Windows adapters are experimental. The registry lives at `$XDG_STATE_HOME/gentle-session-bridge/sessions` when XDG_STATE_HOME is absolute, otherwise `~/.local/state/gentle-session-bridge/sessions`. The extension and CLI must use the same OS account and environment. Use a trusted user-owned state directory.
 
 Each active UI-enabled host publishes one JSON record per runtime instance. Files are created with mode 0600 inside a directory with mode 0700. Updates are atomic renames. No prompt text, history, credentials, or tool output is recorded. The registry is not a control channel.
 
@@ -18,4 +18,4 @@ node --experimental-strip-types src/cli.ts list
 
 Returns a JSON array (empty when no sessions are registered). For smoke testing, start two independent Gentle Shell TUIs using `gentle-shell -e /absolute/path/to/src/index.ts`. Verify different instance IDs and PIDs, model/status updates, normal exit cleanup and forced-exit cleanup. Resume or start a new conversation and verify the old runtime record is replaced. Use a disposable session for forced-exit testing.
 
-Stage 3 adds optional transport: unix to records after binding the listener. See [IPC](IPC.md). History and prompts are implemented in stages 4–5; SSH is a future stage.
+Stage 3 adds optional transport: unix (Linux/macOS) or pipe (Windows) after binding the listener. Windows uses a private LocalAppData directory with ACL verification; process identity and state come from Windows creation time and thread states, or macOS boot session and ps. See [platforms](PLATFORMS.md). See [IPC](IPC.md). History and prompts are implemented in stages 4–5; SSH is a future stage.

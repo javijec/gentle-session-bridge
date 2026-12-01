@@ -75,9 +75,11 @@ export function otherProcessInfo(pid: number): { identity: string; state: "runni
       $threads = @($p.Threads)
       $stopped = $threads.Count -gt 0
       foreach ($t in $threads) {
-        if ($t.ThreadState -ne 'Wait' -or $t.WaitReason -ne 'Suspended') { $stopped = $false; break }
+        try {
+          if ($t.ThreadState -ne 'Wait' -or $t.WaitReason -ne 'Suspended') { $stopped = $false; break }
+        } catch { $stopped = $false; break }
       }
-      if ($stopped) { "win32:${"$ticks"} suspended" } else { "win32:${"$ticks"} running" }
+      if ($stopped) { "win32:$ticks suspended" } else { "win32:$ticks running" }
     `);
     if (result === "missing") return null;
     const match = /^(win32:\d+) (running|suspended)$/.exec(result);

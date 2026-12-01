@@ -5,3 +5,5 @@ Linux remains the validated host. macOS uses the existing owner-only Unix socket
 Run npm run validate on each host and npm run validate -- --live INSTANCE_ID --prompt on a disposable opted-in TUI. From a different machine run the same with --ssh HOST REMOTE_CLI. Test wrong/missing credentials, cross-user denial, stale process cleanup, graceful exit, connection loss, Unicode and restart. macOS and Windows adapters are not certified until real tests pass. No dependency on a second agent, new daemon or extra TCP listener.
 
 macOS and Windows require additional regression coverage; Linux-specific permission and process fixtures remain Linux-only.
+
+The portable test suite also probes the PSK channel on every OS using its native IPC endpoint, including rejection of plaintext and wrong keys. The Windows ACL and SSH process-launch implementation still needs real Windows execution. Windows uses a longer SSH timeout for PowerShell-based local discovery. macOS process start time is second-resolution; fine-grained process identity and security hardening remain release gates.

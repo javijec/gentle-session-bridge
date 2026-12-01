@@ -15,3 +15,5 @@ Stage 4 projects the host's selected branch and live events into a read-only tra
 Stage 5 serializes external prompt admission, preserves host input/approval hooks, and returns request receipts. The transcript is still fed only by host events. See [control](CONTROL.md).
 
 Stage 6 uses OpenSSH with strict host-key verification and a raw stdio relay to the remote Unix socket. The same protocol client runs over either transport; remote watch reconnects by sequence or replaces its snapshot. No automatic mutation retry. See [SSH](SSH.md).
+
+Native host adapters for Windows and macOS are experimental. Windows uses ACL-protected credentials and an authenticated Named Pipe; macOS uses a Unix socket. SSH chooses the remote command syntax from the absolute CLI path. See [platforms](PLATFORMS.md).

@@ -44,7 +44,7 @@ export function sshArgs(target: SshTarget, operation: "list" | "relay", id?: str
 
 const defaultSpawn: SpawnSsh = args => spawn("ssh", [...args], { stdio: ["pipe", "pipe", "pipe"] });
 
-function capture(child: ChildProcessWithoutNullStreams): Promise<string> {
+function capture(child: ChildProcessWithoutNullStreams, timeout: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -55,7 +55,7 @@ function capture(child: ChildProcessWithoutNullStreams): Promise<string> {
       if (error) { child.kill(); reject(error); }
       else resolve(Buffer.concat(chunks).toString("utf8"));
     };
-    const timer = setTimeout(() => done(new Error("SSH discovery timed out")), SSH_TIMEOUT_MS);
+    const timer = setTimeout(() => done(new Error("SSH discovery timed out")), timeout);
     child.stderr.resume();
     child.stdin.on("error", () => {});
     child.stdin.end();
@@ -79,8 +79,10 @@ export class SshBridge {
     sshArgs(this.target, "list");
   }
 
+  private get timeout(): number { return this.target.remotePlatform === "win32" ? 60000 : SSH_TIMEOUT_MS; }
+
   async list(): Promise<DiscoveredSession[]> {
-    const result: unknown = JSON.parse(await capture(this.spawnSsh(sshArgs(this.target, "list"))));
+    const result: unknown = JSON.parse(await capture(this.spawnSsh(sshArgs(this.target, "list")), this.timeout));
     if (!Array.isArray(result) || !result.every(isDiscoveredSession)) throw new Error("Invalid remote discovery response");
     return result;
   }
@@ -94,6 +96,6 @@ export class SshBridge {
       if (!stream.destroyed) stream.destroy(new Error(`SSH relay closed (${signal ?? code})`));
     });
     stream.once("close", () => { if (child.exitCode === null && child.signalCode === null) child.kill(); });
-    return IpcClient.fromTransport(id, stream, SSH_TIMEOUT_MS);
+    return IpcClient.fromTransport(id, stream, this.timeout);
   }
 }
