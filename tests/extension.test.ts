@@ -10,7 +10,6 @@ import { IpcClient } from "../src/ipc-client.ts";
 
 test("publishes lifecycle, model and agent status with Unix transport", { skip: process.platform !== "linux" }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), "gsb-extension-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
   const registry = new SessionRegistry(join(root, "sessions"));
   const notices: string[] = [];
   let sessionId = "first";
@@ -32,7 +31,10 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   const command = commands.get("gentle-session-bridge");
   assert.ok(command);
   const emit = async (name: string, event: unknown = {}) => { const handler = events.get(name); assert.ok(handler); await handler(event, ctx); };
-  t.after(() => emit("session_shutdown"));
+  t.after(async () => {
+    try { await emit("session_shutdown"); }
+    finally { rmSync(root, { recursive: true, force: true }); }
+  });
   await emit("session_start");
   const first = registry.list()[0];
   assert.ok(first);

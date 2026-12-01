@@ -9,7 +9,10 @@ export class IpcClient {
   private readonly decoder = new FrameDecoder();
   private pending: { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | undefined;
   private closed = false;
-  private constructor(private readonly socket: Socket) {
+  private readonly socket: Socket;
+
+  private constructor(socket: Socket) {
+    this.socket = socket;
     socket.on("data", (chunk: Buffer) => {
       try {
         this.decoder.push(chunk, (value) => {

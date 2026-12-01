@@ -7,3 +7,5 @@
 - Secure IPC and preserve host approvals; do not expose listeners before access controls exist.
 - Run npm run typecheck and npm test for each change; smoke-test the actual hosts before declaring compatibility.
 - Keep changes scoped to the current roadmap stage.
+
+- Keep TypeScript compatible with Node's strip-only execution: use erasable syntax only, with explicit class properties instead of constructor parameter properties. Do not rely on transpilation or experimental transform flags.

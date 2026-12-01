@@ -12,7 +12,8 @@
       "node"
     ],
     "noUncheckedIndexedAccess": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    "erasableSyntaxOnly": true
   },
   "include": [
     "src/**/*.ts",

@@ -9,11 +9,13 @@ const MAX_QUEUED_BYTES = 256 * 1024;
 
 export class IpcServer {
   readonly path: string;
+  readonly instanceId: string;
   private readonly server: Server;
   private readonly clients = new Set<Socket>();
   private closing: Promise<void> | undefined;
 
-  private constructor(readonly instanceId: string, onError: (error: Error) => void) {
+  private constructor(instanceId: string, onError: (error: Error) => void) {
+    this.instanceId = instanceId;
     this.path = socketPath(instanceId);
     this.server = createServer((socket) => this.accept(socket));
     this.server.on("error", onError);
