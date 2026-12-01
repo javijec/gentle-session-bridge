@@ -2,7 +2,8 @@ import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { chat } from "./chat.ts";
 import { isRequestId } from "./protocol.ts";
-import { SessionRegistry } from "./registry.ts";
+import { SessionRegistry, defaultRegistryPath } from "./registry.ts";
+import { readInstallation, registerInstallation, describeInstallation } from "./installation.ts";
 import { IpcClient } from "./ipc-client.ts";
 import { SshBridge } from "./ssh.ts";
 import { relay, relayTransport } from "./relay.ts";
@@ -33,6 +34,21 @@ async function main(): Promise<void> {
     args = rest;
   }
   const [command, instanceId, ...extra] = args;
+  if (!ssh && !instanceId && extra.length === 0) {
+    if (command === "register") {
+      console.log(JSON.stringify(registerInstallation(defaultRegistryPath())));
+      return;
+    }
+    if (command === "locate") {
+      console.log(JSON.stringify(readInstallation()));
+      return;
+    }
+    if (command === "version" || command === "--version") {
+      const { packageVersion, protocolVersion, schemaVersion } = describeInstallation(defaultRegistryPath());
+      console.log(JSON.stringify({ packageVersion, protocolVersion, schemaVersion }));
+      return;
+    }
+  }
   if (command === "diagnose" && !ssh && !instanceId && extra.length === 0) {
     console.log(JSON.stringify(localDiagnostics(), null, 2));
     return;
@@ -56,7 +72,7 @@ async function main(): Promise<void> {
     : command === "watch" ? (extra.length === 0 || (resume !== undefined && Number.isSafeInteger(resume)))
     : extra.length === 0;
   if (!command || !["ping", "connect", "history", "watch", "send", "abort", "chat"].includes(command) || !instanceId || !valid) {
-    console.error("Usage: node --experimental-strip-types src/cli.ts list | diagnose | ping <instance-id> | connect <instance-id> | history <instance-id> | watch <instance-id> [--after SEQ] | send <instance-id> <text> [--id ID] | abort <instance-id> [--id ID] | chat <instance-id>");
+    console.error("Usage: node --experimental-strip-types src/cli.ts list | register | locate | version | diagnose | ping <instance-id> | connect <instance-id> | history <instance-id> | watch <instance-id> [--after SEQ] | send <instance-id> <text> [--id ID] | abort <instance-id> [--id ID] | chat <instance-id>");
     process.exitCode = 2;
     return;
   }
