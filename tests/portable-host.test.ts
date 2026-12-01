@@ -118,7 +118,7 @@ test("Windows ACL checks work without PowerShell module autoload and reject inhe
   assertWindowsPrivate(privateDir, true); // Existing private directories remain valid.
 });
 
-test("Windows host and CLI resolve the same known folder despite launcher LOCALAPPDATA redirection", { skip: process.platform !== "win32", timeout: 45000 }, t => {
+test("Windows host and CLI resolve the same registered profile despite launcher environment redirection", { skip: process.platform !== "win32", timeout: 45000 }, t => {
   const root = mkdtempSync(join(tmpdir(), "gsb-known-folder-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const moduleUrl = new URL("../src/platform.ts", import.meta.url).href;
@@ -131,7 +131,9 @@ test("Windows host and CLI resolve the same known folder despite launcher LOCALA
   const canonical = resolve(env);
   const redirected = join(root, "gentle-shell", "install", "state");
   mkdirSync(redirected, { recursive: true });
-  assert.equal(resolve({ ...env, LOCALAPPDATA: redirected }), canonical);
+  const isolated = { ...env, LOCALAPPDATA: redirected, USERPROFILE: redirected, HOME: redirected, APPDATA: join(redirected, "Roaming") };
+  assert.equal(resolve(isolated), canonical);
+  assert.equal(resolve({ ...isolated, LOCALAPPDATA: join(redirected, "missing") }), canonical);
   assert.notEqual(canonical, join(redirected, "gentle-session-bridge"));
-  assert.equal(resolve({ ...env, LOCALAPPDATA: redirected, GENTLE_BRIDGE_WINDOWS_STATE_ROOT: root }), root);
+  assert.equal(resolve({ ...isolated, GENTLE_BRIDGE_WINDOWS_STATE_ROOT: root }), root);
 });

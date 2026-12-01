@@ -11,7 +11,7 @@ export function hostPlatform(): HostPlatform {
   return platform;
 }
 export function localTransport(): LocalTransport { return hostPlatform() === "win32" ? "pipe" : "unix"; }
-let windowsKnownStateRoot: string | undefined;
+let windowsProfileStateRoot: string | undefined;
 /** Shared per-user location, independent of a launcher's redirected LOCALAPPDATA. */
 export function windowsStateRoot(): string {
   const override = process.env.GENTLE_BRIDGE_WINDOWS_STATE_ROOT;
@@ -19,12 +19,27 @@ export function windowsStateRoot(): string {
     if (!win32.isAbsolute(override)) throw new Error("GENTLE_BRIDGE_WINDOWS_STATE_ROOT must be absolute");
     return win32.normalize(override);
   }
-  if (windowsKnownStateRoot !== undefined) return windowsKnownStateRoot;
-  // The Windows shell resolves the user's known folder, not the process environment.
-  // Fail closed if it cannot be resolved; do not fall back to a sandboxed LOCALAPPDATA.
-  const root = powershell("[Console]::WriteLine([System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::LocalApplicationData))");
-  if (!root || !win32.isAbsolute(root)) throw new Error("Cannot resolve the Windows LocalApplicationData known folder");
-  return windowsKnownStateRoot = win32.join(root, "gentle-session-bridge");
+  if (windowsProfileStateRoot !== undefined) return windowsProfileStateRoot;
+  // Resolve the actual account's profile by SID, without consulting HOME,
+  // USERPROFILE, LOCALAPPDATA or shell known-folder resolution. Launchers may
+  // redirect all of those. Read the registry only; do not modify it.
+  const profile = powershell(`
+    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\' + $sid)
+    if ($null -eq $key) { throw 'Windows account profile is not registered' }
+    try {
+      $raw = $key.GetValue('ProfileImagePath', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    } finally { $key.Dispose() }
+    if ([string]::IsNullOrWhiteSpace($raw)) { throw 'Windows profile path is missing' }
+    $systemDrive = [System.IO.Path]::GetPathRoot([System.Environment]::SystemDirectory).TrimEnd([char]92)
+    $systemRoot = [System.IO.Path]::GetDirectoryName([System.Environment]::SystemDirectory)
+    $profile = $raw -replace '%SystemDrive%', $systemDrive -replace '%SystemRoot%', $systemRoot
+    if ($profile.Contains('%')) { throw 'Windows profile path contains unsupported environment references' }
+    if (-not [System.IO.Directory]::Exists($profile)) { throw 'Windows account profile directory does not exist' }
+    [Console]::WriteLine($profile)
+  `);
+  if (!/^[A-Za-z]:[\\/]/.test(profile) || !win32.isAbsolute(profile)) throw new Error("Cannot resolve the registered Windows user profile");
+  return windowsProfileStateRoot = win32.join(profile, "AppData", "Local", "gentle-session-bridge");
 }
 export function psQuote(value: string): string {
   if (/[\x00-\x1f\x7f]/.test(value)) throw new Error("Invalid PowerShell argument");
