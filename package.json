@@ -17,6 +17,7 @@
   },
   "files": [
     "src/",
+    "dist/",
     "docs/",
     "README.md"
   ],
@@ -27,6 +28,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "sessions": "node --experimental-strip-types src/cli.ts list",
     "bridge": "node --experimental-strip-types src/cli.ts",
