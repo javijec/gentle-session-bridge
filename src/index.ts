@@ -3,6 +3,7 @@ import { PROTOCOL_VERSION } from "./protocol.ts";
 import { createSessionLifecycle, type SessionLifecycle } from "./session.ts";
 import { SessionRegistry, type SessionStatus } from "./registry.ts";
 import { IpcServer } from "./ipc-server.ts";
+import { Transcript } from "./transcript.ts";
 
 export default function gentleSessionBridge(pi: ExtensionAPI): void { registerBridge(pi); }
 
@@ -64,14 +65,27 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
       registry.list();
       lifecycle = createSessionLifecycle();
       status = "idle";
-      server = await IpcServer.start(lifecycle.instanceId, (error) => report(error, ctx));
+      const transcript = new Transcript(lifecycle.instanceId, ctx.sessionManager.getBranch());
+      server = await IpcServer.start(lifecycle.instanceId, (error) => report(error, ctx), transcript);
       publish(ctx);
       if (!published) await stop(ctx);
     } catch (error) { report(error, ctx); await stop(ctx); }
   }));
   pi.on("session_shutdown", (_event, ctx) => lifecycleTask(() => stop(ctx)));
-  pi.on("agent_start", (_event, ctx) => { status = "working"; publish(ctx); });
-  pi.on("agent_end", (_event, ctx) => { status = "idle"; publish(ctx); });
+  pi.on("agent_start", (_event, ctx) => { status = "working"; publish(ctx); server?.transcript.agent(true); });
+  pi.on("agent_end", (_event, ctx) => {
+    status = "idle"; publish(ctx);
+    server?.transcript.reconcile(ctx.sessionManager.getBranch());
+    server?.transcript.agent(false);
+  });
+  pi.on("message_start", (event) => { server?.transcript.message("start", event.message); });
+  pi.on("message_update", (event) => { server?.transcript.message("update", event.message); });
+  pi.on("message_end", (event) => { server?.transcript.message("end", event.message); });
+  pi.on("tool_execution_start", (event) => { server?.transcript.tool("start", event); });
+  pi.on("tool_execution_update", (event) => { server?.transcript.tool("update", event); });
+  pi.on("tool_execution_end", (event) => { server?.transcript.tool("end", event); });
+  pi.on("session_tree", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch()); });
+  pi.on("session_compact", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch()); });
   pi.on("model_select", (event, ctx) => publish(ctx, event.model));
 
   pi.registerCommand("gentle-session-bridge", {

@@ -15,7 +15,7 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   let sessionId = "first";
   const ctx = {
     hasUI: true, cwd: process.cwd(), model: { provider: "provider", id: "model" },
-    sessionManager: { getSessionId: () => sessionId },
+    sessionManager: { getSessionId: () => sessionId, getBranch: () => [] },
     ui: { notify: (message: string) => { notices.push(message); } },
   };
   type Handler = (event: unknown, context: typeof ctx) => void | Promise<void>;
@@ -27,7 +27,7 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
     registerCommand: (name: string, options: { handler: Command }) => commands.set(name, options.handler),
   };
   registerBridge(host as unknown as ExtensionAPI, () => registry);
-  assert.deepEqual([...events.keys()], ["session_start", "session_shutdown", "agent_start", "agent_end", "model_select"]);
+  assert.deepEqual([...events.keys()], ["session_start", "session_shutdown", "agent_start", "agent_end", "message_start", "message_update", "message_end", "tool_execution_start", "tool_execution_update", "tool_execution_end", "session_tree", "session_compact", "model_select"]);
   const command = commands.get("gentle-session-bridge");
   assert.ok(command);
   const emit = async (name: string, event: unknown = {}) => { const handler = events.get(name); assert.ok(handler); await handler(event, ctx); };
@@ -44,12 +44,20 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   const client = await IpcClient.connect(first.instanceId);
   t.after(() => client.close());
   assert.ok(await client.ping());
+  const initial = await client.history();
+  assert.equal(initial.rows.length, 0);
+  const received: string[] = [];
+  assert.ok(await client.subscribe(initial.seq, (event) => received.push(event.kind)));
   await emit("agent_start");
   assert.equal(registry.list()[0]?.status, "working");
   await emit("model_select", { model: { provider: "new", id: "model" } });
   assert.equal(registry.list()[0]?.model, "new/model");
   ctx.model = { provider: "new", id: "model" };
+  await emit("message_start", { message: { role: "user", content: "hello", timestamp: 1 } });
+  await emit("message_end", { message: { role: "user", content: "hello", timestamp: 1 } });
   await emit("agent_end");
+  await client.ping();
+  assert.deepEqual(received, ["agent.start", "message.start", "message.end", "history.reset", "agent.end"]);
   assert.equal(registry.list()[0]?.status, "idle");
   await command("", ctx);
   await emit("session_shutdown");

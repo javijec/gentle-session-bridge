@@ -1,7 +1,8 @@
 import { createServer, type Server, type Socket } from "node:net";
 import { lstatSync } from "node:fs";
-import { encodeFrame, FrameDecoder, isHello, isObject, isPing, PROTOCOL_VERSION } from "./protocol.ts";
+import { encodeFrame, FrameDecoder, isHello, isObject, isPing, isRequestId, isCursor, PROTOCOL_VERSION } from "./protocol.ts";
 import { secureSocket, socketPath } from "./socket-path.ts";
+import { Transcript, type Snapshot } from "./transcript.ts";
 
 const MAX_CLIENTS = 32;
 const HANDSHAKE_TIMEOUT_MS = 5000;
@@ -10,19 +11,21 @@ const MAX_QUEUED_BYTES = 256 * 1024;
 export class IpcServer {
   readonly path: string;
   readonly instanceId: string;
+  readonly transcript: Transcript;
   private readonly server: Server;
   private readonly clients = new Set<Socket>();
   private closing: Promise<void> | undefined;
 
-  private constructor(instanceId: string, onError: (error: Error) => void) {
+  private constructor(instanceId: string, onError: (error: Error) => void, transcript: Transcript) {
+    this.transcript = transcript;
     this.instanceId = instanceId;
     this.path = socketPath(instanceId);
     this.server = createServer((socket) => this.accept(socket));
     this.server.on("error", onError);
   }
 
-  static async start(instanceId: string, onError: (error: Error) => void = () => {}): Promise<IpcServer> {
-    const ipc = new IpcServer(instanceId, onError);
+  static async start(instanceId: string, onError: (error: Error) => void = () => {}, transcript = new Transcript(instanceId)): Promise<IpcServer> {
+    const ipc = new IpcServer(instanceId, onError, transcript);
     // Never unlink an existing endpoint to take its place.
     try {
       lstatSync(ipc.path);
@@ -56,6 +59,8 @@ export class IpcServer {
     const decoder = new FrameDecoder();
     let ready = false;
     let ended = false;
+    let snapshot: Snapshot | undefined;
+    let unsubscribe: (() => void) | undefined;
     const deadline = setTimeout(() => fail("handshake_timeout"), HANDSHAKE_TIMEOUT_MS);
     deadline.unref();
 
@@ -79,7 +84,7 @@ export class IpcServer {
       timer.unref();
       socket.once("close", () => clearTimeout(timer));
     }
-    socket.on("close", () => { clearTimeout(deadline); this.clients.delete(socket); });
+    socket.on("close", () => { clearTimeout(deadline); unsubscribe?.(); this.clients.delete(socket); });
     socket.on("data", (chunk: Buffer) => {
       if (ended) return;
       try {
@@ -95,8 +100,26 @@ export class IpcServer {
             send({ type: "hello_ok", version: PROTOCOL_VERSION, instanceId: this.instanceId });
             return;
           }
-          if (!isPing(value)) { fail("invalid_request"); return; }
-          send({ type: "pong", id: value.id });
+          if (isPing(value)) { send({ type: "pong", id: value.id }); return; }
+          if (!isObject(value) || !isRequestId(value.id)) { fail("invalid_request"); return; }
+          const id = value.id;
+          if (value.type === "snapshot") {
+            unsubscribe?.(); unsubscribe = undefined;
+            snapshot = this.transcript.snapshot();
+            send({ type: "snapshot_ok", id, seq: snapshot.seq, count: snapshot.rows.length, status: snapshot.status });
+          } else if (value.type === "history_item" && isCursor(value.index) && snapshot && value.index < snapshot.rows.length) {
+            send({ type: "history_item_ok", id, index: value.index, row: snapshot.rows[value.index] });
+          } else if (value.type === "subscribe" && isCursor(value.after)) {
+            unsubscribe?.(); unsubscribe = undefined; snapshot = undefined;
+            const replay = this.transcript.replay(value.after);
+            if (replay === null) { send({ type: "resync_required", id }); return; }
+            // No await between replay, registration and queued writes: no event can slip through.
+            unsubscribe = this.transcript.subscribe(send);
+            send({ type: "subscribed", id, after: value.after });
+            for (const event of replay) send(event);
+          } else {
+            fail("invalid_request");
+          }
         });
       } catch {
         fail("invalid_frame");

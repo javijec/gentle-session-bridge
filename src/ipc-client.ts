@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
-import { encodeFrame, FrameDecoder, isObject, PROTOCOL_VERSION } from "./protocol.ts";
+import { encodeFrame, FrameDecoder, isObject, isCursor, PROTOCOL_VERSION } from "./protocol.ts";
 import { socketPath, verifySocket } from "./socket-path.ts";
+import type { BridgeEvent, HistoryRow, Snapshot } from "./transcript.ts";
 
 const TIMEOUT_MS = 5000;
 
@@ -9,6 +10,9 @@ export class IpcClient {
   private readonly decoder = new FrameDecoder();
   private pending: { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | undefined;
   private closed = false;
+  private instanceId = "";
+  private eventHandler: ((event: BridgeEvent) => void) | undefined;
+  private cursor: number | undefined;
   private readonly socket: Socket;
 
   private constructor(socket: Socket) {
@@ -16,6 +20,12 @@ export class IpcClient {
     socket.on("data", (chunk: Buffer) => {
       try {
         this.decoder.push(chunk, (value) => {
+          if (isObject(value) && value.type === "event") {
+            if (!this.eventHandler || !isCursor(value.seq) || value.seq !== (this.cursor ?? -1) + 1 || value.instanceId !== this.instanceId || typeof value.kind !== "string") throw new Error("Unexpected event or sequence gap");
+            this.cursor = value.seq;
+            this.eventHandler(value as unknown as BridgeEvent);
+            return;
+          }
           const pending = this.pending;
           if (!pending) throw new Error("Unexpected response");
           clearTimeout(pending.timer);
@@ -36,6 +46,7 @@ export class IpcClient {
     verifySocket(path);
     const socket = createConnection(path);
     const client = new IpcClient(socket);
+    client.instanceId = instanceId;
     try {
       // Node queues the first write until the Unix connection is established.
       const hello = await client.exchange({ type: "hello", version: PROTOCOL_VERSION });
@@ -73,6 +84,46 @@ export class IpcClient {
       throw new Error("Invalid ping response");
     }
     return id;
+  }
+
+  async history(): Promise<Snapshot> {
+    const id = randomUUID();
+    const header = await this.exchange({ type: "snapshot", id });
+    if (!isObject(header) || header.type !== "snapshot_ok" || header.id !== id ||
+        !isCursor(header.seq) || !isCursor(header.count) || (header.status !== "idle" && header.status !== "working")) {
+      this.close(); throw new Error("Invalid snapshot header");
+    }
+    this.eventHandler = undefined;
+    this.cursor = undefined;
+    const rows: HistoryRow[] = [];
+    for (let index = 0; index < header.count; index++) {
+      const itemId = randomUUID();
+      const item = await this.exchange({ type: "history_item", id: itemId, index });
+      if (!isObject(item) || item.type !== "history_item_ok" || item.id !== itemId || item.index !== index ||
+          !isObject(item.row) || typeof item.row.id !== "string" ||
+          (item.row.kind !== "message" && item.row.kind !== "tool") ||
+          (item.row.phase !== "streaming" && item.row.phase !== "complete")) {
+        this.close(); throw new Error("Invalid snapshot item");
+      }
+      rows.push(item.row as unknown as HistoryRow);
+    }
+    return { seq: header.seq, rows, status: header.status };
+  }
+
+  async subscribe(after: number, handler: (event: BridgeEvent) => void): Promise<boolean> {
+    if (!isCursor(after)) throw new Error("Invalid event cursor");
+    if (this.eventHandler) throw new Error("Already subscribed");
+    this.eventHandler = handler;
+    this.cursor = after;
+    const id = randomUUID();
+    const response = await this.exchange({ type: "subscribe", id, after });
+    if (isObject(response) && response.id === id && response.type === "resync_required") {
+      this.eventHandler = undefined; this.cursor = undefined; return false;
+    }
+    if (!isObject(response) || response.id !== id || response.type !== "subscribed" || response.after !== after) {
+      this.close(); throw new Error("Invalid subscribe response");
+    }
+    return true;
   }
 
   onClose(callback: () => void): void {

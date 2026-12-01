@@ -24,7 +24,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/protocol.test.ts tests/session.test.ts tests/extension.test.ts tests/registry.test.ts tests/ipc.test.ts",
+    "test": "node --experimental-strip-types --test tests/protocol.test.ts tests/session.test.ts tests/extension.test.ts tests/registry.test.ts tests/ipc.test.ts tests/transcript.test.ts",
     "sessions": "node --experimental-strip-types src/cli.ts list",
     "bridge": "node --experimental-strip-types src/cli.ts"
   },

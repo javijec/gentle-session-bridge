@@ -2,8 +2,8 @@
 
 1. Extension packaging, lifecycle and tests — validated locally on Linux by the maintainer.
 2. Runtime discovery and stale-record cleanup — validated locally on Linux by the maintainer.
-3. Same-user local IPC — Linux implemented; local validation pending. Windows and macOS deferred.
-4. Authoritative history and streaming.
+3. Same-user local IPC — validated locally on Linux by the maintainer. Windows and macOS deferred.
+4. Authoritative history and streaming — implemented; Linux validation pending.
 5. Prompt admission, abort, multiple clients and TUI synchronization.
 6. CLI and SSH transport with reconnect.
 7. Rust client crate in Gentle Shell GPUI.
