@@ -9,6 +9,7 @@ import { SshBridge } from "./ssh.ts";
 import { relay, relayTransport } from "./relay.ts";
 import { localDiagnostics } from "./diagnostics.ts";
 import { watchSession, type Connector } from "./watch.ts";
+import { desktopList, desktopAttach } from "./desktop.ts";
 
 async function watch(connect: Connector, instanceId: string, resume: number | undefined, remote: boolean): Promise<void> {
   await watchSession(connect, instanceId, resume, {
@@ -34,6 +35,14 @@ async function main(): Promise<void> {
     args = rest;
   }
   const [command, instanceId, ...extra] = args;
+  if (!ssh && command === "desktop-list" && !instanceId && extra.length === 0) {
+    desktopList();
+    return;
+  }
+  if (!ssh && command === "desktop-attach" && instanceId && extra.length === 0) {
+    await desktopAttach(instanceId);
+    return;
+  }
   if (!ssh && !instanceId && extra.length === 0) {
     if (command === "register") {
       console.log(JSON.stringify(registerInstallation(defaultRegistryPath())));
