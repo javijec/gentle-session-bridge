@@ -5,7 +5,7 @@
 3. Same-user local IPC — validated locally on Linux by the maintainer. Windows and macOS deferred.
 4. Authoritative history and streaming — validated locally on Linux by the maintainer.
 5. Prompt admission, abort, multiple clients and TUI synchronization — validated locally on Linux by the maintainer.
-6. CLI and SSH transport with reconnect.
+6. CLI and SSH transport with reconnect — implemented; Linux regression and real SSH validation pending.
 7. Rust client crate in Gentle Shell GPUI.
 8. Session discovery UI and workspaces.
 9. Desktop chat integration.

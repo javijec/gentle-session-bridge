@@ -1,0 +1,84 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { Duplex } from "node:stream";
+import { IpcClient } from "./ipc-client.ts";
+import { isDiscoveredSession, type DiscoveredSession } from "./registry.ts";
+
+export interface SshTarget { host: string; remoteCli: string; remoteNode?: string }
+export type SpawnSsh = (args: readonly string[]) => ChildProcessWithoutNullStreams;
+const MAX_LIST_BYTES = 4 * 1024 * 1024;
+const SSH_TIMEOUT_MS = 20000;
+const INSTANCE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function shellQuote(value: string): string {
+  if (/[\x00-\x1f\x7f]/.test(value)) throw new Error("Invalid control character in remote argument");
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+export function sshArgs(target: SshTarget, operation: "list" | "relay", id?: string): string[] {
+  if (!/^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(target.host)) throw new Error("Invalid SSH host or alias");
+  if (!target.remoteCli.startsWith("/") || (target.remoteNode !== undefined && !target.remoteNode.startsWith("/"))) {
+    throw new Error("Remote CLI and optional Node executable paths must be absolute");
+  }
+  if (operation === "relay" && (!id || !INSTANCE.test(id))) throw new Error("Invalid instance ID");
+  const command = [target.remoteNode ?? "node", "--experimental-strip-types", target.remoteCli, operation, ...(operation === "relay" ? [id!] : [])].map(shellQuote).join(" ");
+  return ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+    "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
+    "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
+    "-o", "PermitLocalCommand=no", "--", target.host, command];
+}
+
+const defaultSpawn: SpawnSsh = args => spawn("ssh", [...args], { stdio: ["pipe", "pipe", "pipe"] });
+
+function capture(child: ChildProcessWithoutNullStreams): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let finished = false;
+    const done = (error?: Error): void => {
+      if (finished) return;
+      finished = true; clearTimeout(timer);
+      if (error) { child.kill(); reject(error); }
+      else resolve(Buffer.concat(chunks).toString("utf8"));
+    };
+    const timer = setTimeout(() => done(new Error("SSH discovery timed out")), SSH_TIMEOUT_MS);
+    child.stderr.resume();
+    child.stdin.on("error", () => {});
+    child.stdin.end();
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (finished) return;
+      size += chunk.length;
+      if (size > MAX_LIST_BYTES) done(new Error("SSH discovery response too large"));
+      else chunks.push(chunk);
+    });
+    child.on("error", done);
+    child.once("close", (code, signal) => done(code === 0 ? undefined : new Error(`SSH discovery failed (${signal ?? code}); verify SSH credentials, host key and remote CLI path`)));
+  });
+}
+
+export class SshBridge {
+  private readonly target: SshTarget;
+  private readonly spawnSsh: SpawnSsh;
+  constructor(target: SshTarget, spawnSsh = defaultSpawn) {
+    this.target = { ...target };
+    this.spawnSsh = spawnSsh;
+    sshArgs(this.target, "list");
+  }
+
+  async list(): Promise<DiscoveredSession[]> {
+    const result: unknown = JSON.parse(await capture(this.spawnSsh(sshArgs(this.target, "list"))));
+    if (!Array.isArray(result) || !result.every(isDiscoveredSession)) throw new Error("Invalid remote discovery response");
+    return result;
+  }
+
+  async connect(id: string): Promise<IpcClient> {
+    const child = this.spawnSsh(sshArgs(this.target, "relay", id));
+    child.stderr.resume();
+    const stream = Duplex.from({ readable: child.stdout, writable: child.stdin });
+    child.on("error", (error) => stream.destroy(error));
+    child.once("close", (code, signal) => {
+      if (!stream.destroyed) stream.destroy(new Error(`SSH relay closed (${signal ?? code})`));
+    });
+    stream.once("close", () => { if (child.exitCode === null && child.signalCode === null) child.kill(); });
+    return IpcClient.fromTransport(id, stream, SSH_TIMEOUT_MS);
+  }
+}

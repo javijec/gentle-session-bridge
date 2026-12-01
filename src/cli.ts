@@ -4,48 +4,39 @@ import { chat } from "./chat.ts";
 import { isRequestId } from "./protocol.ts";
 import { SessionRegistry } from "./registry.ts";
 import { IpcClient } from "./ipc-client.ts";
+import { SshBridge } from "./ssh.ts";
+import { relay } from "./relay.ts";
+import { watchSession, type Connector } from "./watch.ts";
 
-async function watch(instanceId: string, resume: number | undefined): Promise<void> {
-  let cursor = resume;
-  for (;;) {
-    const client = await IpcClient.connect(instanceId);
-    let reset = false;
-    let slow = false;
-    try {
-      const closed = new Promise<void>((resolve) => client.onClose(resolve));
-      const load = async (): Promise<number> => {
-        const snapshot = await client.history();
-        const line = JSON.stringify({ type: "snapshot", instanceId, ...snapshot }) + "\n";
-        await new Promise<void>((resolve, reject) => {
-          process.stdout.write(line, (error) => error ? reject(error) : resolve());
-        });
-        return snapshot.seq;
-      };
-      if (cursor === undefined) cursor = await load();
-      const handler = (event: import("./transcript.ts").BridgeEvent): void => {
-        if (reset || slow) return;
-        if (process.stdout.writableLength > 1024 * 1024) {
-          slow = true; client.close(); return;
-        }
-        process.stdout.write(JSON.stringify(event) + "\n");
-        if (event.kind === "history.reset") { reset = true; client.close(); }
-      };
-      let subscribed = await client.subscribe(cursor, handler);
-      if (!subscribed) subscribed = await client.subscribe(await load(), handler);
-      if (!subscribed) throw new Error("Events changed too quickly; retry watch to obtain a fresh snapshot");
-      await closed;
-    } finally { client.close(); }
-    if (slow) throw new Error("Output reader too slow; resume from the last consumed sequence");
-    if (!reset) return;
-    // Rebuild the transcript after a host branch change, rather than append to stale history.
-    cursor = undefined;
-  }
+async function watch(connect: Connector, instanceId: string, resume: number | undefined, remote: boolean): Promise<void> {
+  await watchSession(connect, instanceId, resume, {
+    snapshot: async snapshot => {
+      const line = JSON.stringify({ type: "snapshot", instanceId, ...snapshot }) + "\n";
+      await new Promise<void>((resolve, reject) => process.stdout.write(line, error => error ? reject(error) : resolve()));
+    },
+    event: event => {
+      if (process.stdout.writableLength > 1024 * 1024) throw new Error("Output reader too slow; resume from the last consumed sequence");
+      process.stdout.write(JSON.stringify(event) + "\n");
+    },
+    retry: (_error, attempt) => console.error(`SSH stream disconnected; reconnect attempt ${attempt}`),
+  }, { retries: remote ? 5 : 0 });
 }
 
 async function main(): Promise<void> {
-  const [command, instanceId, ...extra] = process.argv.slice(2);
+  let args = process.argv.slice(2);
+  let ssh: SshBridge | undefined;
+  if (args[0] === "remote") {
+    const [, host, remoteCli, ...rest] = args;
+    if (!host || !remoteCli || rest.length === 0) throw new Error("Usage: bridge remote HOST /absolute/path/src/cli.ts COMMAND [ARGS]");
+    ssh = new SshBridge({ host, remoteCli, remoteNode: process.env.GENTLE_BRIDGE_REMOTE_NODE });
+    args = rest;
+  }
+  const [command, instanceId, ...extra] = args;
+  if (command === "relay" && !ssh && instanceId && extra.length === 0) { await relay(instanceId); return; }
+  const list = () => ssh ? ssh.list() : Promise.resolve(new SessionRegistry().list());
+  const connect: Connector = id => ssh ? ssh.connect(id) : IpcClient.connect(id);
   if (command === "list" && !instanceId && extra.length === 0) {
-    process.stdout.write(JSON.stringify(new SessionRegistry().list(), null, 2) + "\n");
+    process.stdout.write(JSON.stringify(await list(), null, 2) + "\n");
     return;
   }
   const resume = command === "watch" && extra.length === 2 && extra[0] === "--after" && /^\d+$/.test(extra[1] ?? "") ? Number(extra[1]) : undefined;
@@ -60,12 +51,12 @@ async function main(): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  const record = new SessionRegistry().list().find((entry) => entry.instanceId === instanceId);
+  const record = (await list()).find((entry) => entry.instanceId === instanceId);
   if (!record || record.transport !== "unix") throw new Error("No active Unix session with that instance ID");
   if (record.processState === "suspended") throw new Error(`Session ${instanceId} is suspended (PID ${record.pid}); resume it before connecting`);
-  if (command === "watch") { await watch(instanceId, resume); return; }
-  if (command === "chat") { await chat(instanceId); return; }
-  const client = await IpcClient.connect(instanceId);
+  if (command === "watch") { await watch(connect, instanceId, resume, !!ssh); return; }
+  if (command === "chat") { await chat(instanceId, connect); return; }
+  const client = await connect(instanceId);
   try {
     if (command === "ping") {
       const id = await client.ping();

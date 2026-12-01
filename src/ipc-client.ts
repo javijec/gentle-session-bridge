@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { createConnection, type Socket } from "node:net";
+import { createConnection } from "node:net";
+import type { Duplex } from "node:stream";
 import { encodeFrame, FrameDecoder, isObject, isCursor, isRequestId, PROTOCOL_VERSION } from "./protocol.ts";
 import { socketPath, verifySocket } from "./socket-path.ts";
 import type { BridgeEvent, HistoryRow, Snapshot } from "./transcript.ts";
@@ -14,10 +15,12 @@ export class IpcClient {
   private instanceId = "";
   private eventHandler: ((event: BridgeEvent) => void) | undefined;
   private cursor: number | undefined;
-  private readonly socket: Socket;
+  private readonly socket: Duplex;
+  private readonly timeout: number;
 
-  private constructor(socket: Socket) {
+  private constructor(socket: Duplex, timeout: number) {
     this.socket = socket;
+    this.timeout = timeout;
     socket.on("data", (chunk: Buffer) => {
       try {
         this.decoder.push(chunk, (value) => {
@@ -40,14 +43,18 @@ export class IpcClient {
       } catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
     });
     socket.on("error", (error) => this.fail(error));
+    socket.on("end", () => this.fail(new Error("Bridge connection ended")));
     socket.on("close", () => this.fail(new Error("Bridge connection closed")));
   }
 
   static async connect(instanceId: string): Promise<IpcClient> {
     const path = socketPath(instanceId);
     verifySocket(path);
-    const socket = createConnection(path);
-    const client = new IpcClient(socket);
+    return IpcClient.fromTransport(instanceId, createConnection(path));
+  }
+
+  static async fromTransport(instanceId: string, socket: Duplex, timeout = TIMEOUT_MS): Promise<IpcClient> {
+    const client = new IpcClient(socket, timeout);
     client.instanceId = instanceId;
     try {
       // Node queues the first write until the Unix connection is established.
@@ -71,7 +78,7 @@ export class IpcClient {
     if (this.closed || this.socket.destroyed) return Promise.reject(new Error("Bridge connection closed"));
     if (this.pending) return Promise.reject(new Error("Another request is pending"));
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.fail(new Error("Bridge request timed out")), TIMEOUT_MS);
+      const timer = setTimeout(() => this.fail(new Error("Bridge request timed out")), this.timeout);
       this.pending = { resolve, reject, timer };
       try { this.socket.write(encodeFrame(frame)); }
       catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }

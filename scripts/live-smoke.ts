@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { IpcClient } from "../src/ipc-client.ts";
 import { SessionRegistry, type DiscoveredSession } from "../src/registry.ts";
 import { isObject } from "../src/protocol.ts";
+import type { Connector } from "../src/watch.ts";
 import type { BridgeEvent, HistoryRow } from "../src/transcript.ts";
 
 function matchesPrompt(row: HistoryRow, text: string): boolean {
@@ -31,9 +32,10 @@ export function selectLiveSession(records: readonly DiscoveredSession[], instanc
   return selected;
 }
 
-export async function liveSmoke(instanceId: string | undefined, prompt: boolean): Promise<void> {
-  const registry = new SessionRegistry();
-  const sessions = registry.list();
+export interface SmokeTransport { list(): Promise<DiscoveredSession[]>; connect: Connector }
+export async function liveSmoke(instanceId: string | undefined, prompt: boolean, remote?: SmokeTransport): Promise<void> {
+  const transport = remote ?? { list: async () => new SessionRegistry().list(), connect: IpcClient.connect };
+  const sessions = await transport.list();
   const selected = selectLiveSession(sessions, instanceId);
   for (const session of sessions) {
     if (session.transport === "unix" && session.processState === "suspended") {
@@ -45,7 +47,7 @@ export async function liveSmoke(instanceId: string | undefined, prompt: boolean)
   const id = selected.instanceId;
   const clients: IpcClient[] = [];
   const connect = async (): Promise<IpcClient> => {
-    const client = await IpcClient.connect(id);
+    const client = await transport.connect(id);
     clients.push(client);
     return client;
   };
@@ -116,7 +118,7 @@ export async function liveSmoke(instanceId: string | undefined, prompt: boolean)
     await b.ping();
     const reconnected = await connect();
     await reconnected.ping();
-    assert.ok(registry.list().some(entry => entry.instanceId === id), "Host disappeared after client disconnect");
+    assert.ok((await transport.list()).some(entry => entry.instanceId === id), "Host disappeared after client disconnect");
     console.log("PASS: independent disconnect, reconnect and host still registered");
   } finally {
     for (const client of clients) client.close();

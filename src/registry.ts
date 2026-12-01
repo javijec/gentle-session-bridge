@@ -75,6 +75,13 @@ function isRecord(value: unknown, instanceId: string): value is SessionRecord {
     (r.status === "idle" || r.status === "working") && (r.transport === undefined || r.transport === "unix") && date(r.startedAt) && date(r.updatedAt);
 }
 
+export function isDiscoveredSession(value: unknown): value is DiscoveredSession {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.instanceId === "string" && INSTANCE.test(record.instanceId) &&
+    isRecord(value, record.instanceId) && (record.processState === "running" || record.processState === "suspended");
+}
+
 export class SessionRegistry {
   readonly directory: string;
   private readonly uid: number;

@@ -13,3 +13,5 @@ Stage 3 adds a private Unix listener per session, concurrent clients and a versi
 Stage 4 projects the host's selected branch and live events into a read-only transcript with stable runtime IDs, immutable paged snapshots and bounded sequence replay. See [transcript](TRANSCRIPT.md).
 
 Stage 5 serializes external prompt admission, preserves host input/approval hooks, and returns request receipts. The transcript is still fed only by host events. See [control](CONTROL.md).
+
+Stage 6 uses OpenSSH with strict host-key verification and a raw stdio relay to the remote Unix socket. The same protocol client runs over either transport; remote watch reconnects by sequence or replaces its snapshot. No automatic mutation retry. See [SSH](SSH.md).

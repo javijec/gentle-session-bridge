@@ -25,8 +25,8 @@ function display(row: HistoryRow): void {
 }
 
 /** A read-only view and a control connection share the same runtime, never a second agent. */
-export async function chat(instanceId: string): Promise<void> {
-  const control = await IpcClient.connect(instanceId);
+export async function chat(instanceId: string, connect = IpcClient.connect): Promise<void> {
+  const control = await connect(instanceId);
   let view: IpcClient | undefined;
   let stopping = false;
   const input = createInterface({ input: process.stdin, terminal: false });
@@ -37,7 +37,7 @@ export async function chat(instanceId: string): Promise<void> {
   const reader = (async () => {
     let first = true;
     while (!stopping) {
-      const client = await IpcClient.connect(instanceId);
+      const client = await connect(instanceId);
       view = client;
       if (stopping) { client.close(); return; }
       let reset = false;

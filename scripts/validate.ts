@@ -1,14 +1,15 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { liveSmoke } from "./live-smoke.ts";
+import { SshBridge } from "../src/ssh.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const usage = `Usage: npm run validate -- [--install] [--audit] [--live [INSTANCE_ID]] [--prompt]
+const usage = `Usage: npm run validate -- [--install] [--audit] [--live [INSTANCE_ID]] [--prompt] [--ssh HOST REMOTE_CLI]
   No flags: typecheck, all tests, npm pack dry-run (no real agent required).
   --install: run npm install first.
   --audit: also run npm audit (reports vulnerabilities; never fixes them).
   --live: verify an existing idle Gentle Shell session; select automatically only if exactly one is not suspended.
-  --prompt: additionally send one test prompt (requires --live with an explicit instance ID and TUI opt-in).
+  --ssh: run --live over SSH using an absolute remote CLI path.\n  --prompt: additionally send one test prompt (requires --live with an explicit instance ID and TUI opt-in).
 `;
 
 async function main(): Promise<void> {
@@ -16,6 +17,7 @@ async function main(): Promise<void> {
   if (args.includes("--help") || args.includes("-h")) { console.log(usage); return; }
   let install = false, audit = false, live = false, prompt = false;
   let id: string | undefined;
+  let ssh: SshBridge | undefined;
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -24,12 +26,17 @@ async function main(): Promise<void> {
     if (arg === "--install") install = true;
     else if (arg === "--audit") audit = true;
     else if (arg === "--prompt") prompt = true;
-    else if (arg === "--live") {
+    else if (arg === "--ssh") {
+      const host = args[++i], remoteCli = args[++i];
+      if (!host || !remoteCli) throw new Error("--ssh requires HOST and REMOTE_CLI");
+      ssh = new SshBridge({ host, remoteCli, remoteNode: process.env.GENTLE_BRIDGE_REMOTE_NODE });
+    } else if (arg === "--live") {
       live = true;
       const next = args[i + 1];
       if (next && !next.startsWith("-")) { id = next; i++; }
     } else throw new Error(`Unknown option: ${arg}\n${usage}`);
   }
+  if (ssh && !live) throw new Error("--ssh requires --live");
   if (prompt && (!live || !id)) throw new Error("--prompt requires --live INSTANCE_ID; no automatic selection for write tests");
   if (process.platform !== "linux") throw new Error("Local validation currently supports Linux only");
   if (Number(process.versions.node.split(".")[0]) < 24) throw new Error("Node.js 24 or newer is required");
@@ -50,7 +57,7 @@ async function main(): Promise<void> {
   if (audit) run("Dependency audit", ["audit"]);
   if (live) {
     console.log("\n==> Real host smoke test");
-    await liveSmoke(id, prompt);
+    await liveSmoke(id, prompt, ssh ? { list: () => ssh.list(), connect: id => ssh.connect(id) } : undefined);
     passed.push("Real host smoke test");
   }
   console.log(`\nPASS: ${passed.join(" | ")}`);
