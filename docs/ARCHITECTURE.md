@@ -1,0 +1,11 @@
+# Architecture
+
+The existing Pi runtime owns all agent state and executes all actions. The extension is loaded in that runtime, not a second process. Clients attach to the runtime; closing a client never stops the agent.
+
+Planned local transport: per-user Unix-domain socket or Windows named pipe with explicit same-user access checks. Remote transport: an SSH command running a small stdio-to-IPC client under the authenticated OS account. No TCP listener or public endpoint by default. SSH host identity must be verified.
+
+Discovery is separate from conversation history. A per-user registry may hold only minimal connection metadata, never prompts or credentials. Each running instance has a distinct identity, separate from Pi's persisted session ID. Stale entries, session switches and shutdown must be handled.
+
+The runtime owns authoritative history and event order. Clients render confirmed events, not speculative independent histories. Snapshots and sequence numbers are needed for attach/reconnect. Prompt admission must respect the host's busy state and existing permission hooks. Do not bypass trust prompts or model/tool approvals. Multiple clients should not race to resolve the same interactive request.
+
+Stage 1 registers only lifecycle hooks and a status command. No IPC listener, registry, persistence or external control exists.
