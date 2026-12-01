@@ -15,4 +15,4 @@
 
 Gate before GPUI work: real Pi and Gentle Shell TUI sessions must pass multi-client synchronization tests, including prompts from both interfaces, active streaming, disconnect/reconnect, session switch and concurrent input. No second agent may be spawned.
 
-Stage 1 is not complete until CI and real host smoke tests pass.
+Development validation is local on Linux for now; CI is disabled. Stage 1 is not complete until local typechecking, unit tests, package dry-run and real host smoke tests pass. Windows and macOS validation is deferred.
