@@ -4,6 +4,9 @@
   "private": true,
   "description": "Multi-client session bridge extension for Pi and Gentle Shell",
   "type": "module",
+  "bin": {
+    "gentle-session-bridge": "./src/bin.mjs"
+  },
   "keywords": [
     "pi-package",
     "pi",
