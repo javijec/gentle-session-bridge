@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,6 +58,35 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   const client = await IpcClient.connect(first.instanceId);
   t.after(() => client.close());
   assert.ok(await client.ping());
+
+  // The desktop process uses the actual registry, even when its XDG
+  // environment differs. It attaches to the existing runtime, read-only.
+  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+  const env = { ...process.env, GENTLE_BRIDGE_DESKTOP_REGISTRY: registry.directory };
+  const listed = JSON.parse(execFileSync(process.execPath,
+    ["--experimental-strip-types", cli, "desktop-list"], { env, encoding: "utf8", timeout: 10000 }));
+  assert.equal(listed.version, 1);
+  assert.deepEqual(listed.sessions.map((row: { instanceId: string }) => row.instanceId), [first.instanceId]);
+  const helper = spawn(process.execPath,
+    ["--experimental-strip-types", cli, "desktop-attach", first.instanceId],
+    { env, stdio: ["pipe", "pipe", "inherit"] });
+  const lines = createInterface({ input: helper.stdout });
+  t.after(() => { lines.close(); if (helper.exitCode === null) helper.kill(); });
+  const exited = once(helper, "exit");
+  const [line] = await once(lines, "line", { signal: AbortSignal.timeout(10000) });
+  assert.deepEqual(JSON.parse(String(line)), { version: 1, type: "attached", instanceId: first.instanceId });
+  helper.stdin.end();
+  const [exitCode] = await Promise.race([
+    exited,
+    new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error("Desktop detach timed out")), 10000).unref();
+    }),
+  ]);
+  assert.equal(exitCode, 0);
+  lines.close();
+  assert.ok(await client.ping());
+  assert.deepEqual(prompts, []);
+
   const initial = await client.history();
   assert.equal(initial.rows.length, 0);
   const received: string[] = [];
