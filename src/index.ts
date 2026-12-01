@@ -6,10 +6,17 @@ import { IpcServer } from "./ipc-server.ts";
 import { Transcript } from "./transcript.ts";
 import { SessionControl } from "./control.ts";
 import { localDiagnostics } from "./diagnostics.ts";
+import { registerInstallation } from "./installation.ts";
 
-export default function gentleSessionBridge(pi: ExtensionAPI): void { registerBridge(pi); }
+export default function gentleSessionBridge(pi: ExtensionAPI): void {
+  registerBridge(pi, undefined, (registry) => { registerInstallation(registry.directory); });
+}
 
-export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new SessionRegistry()): void {
+export function registerBridge(
+  pi: ExtensionAPI,
+  makeRegistry = () => new SessionRegistry(),
+  onReady: (registry: SessionRegistry) => void = () => {},
+): void {
   let lifecycle: SessionLifecycle | undefined;
   let registry: SessionRegistry | undefined;
   let server: IpcServer | undefined;
@@ -81,7 +88,10 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
       // External mutation is a separate, explicit opt-in for each runtime.
       server = await IpcServer.start(lifecycle.instanceId, (error) => report(error, ctx), transcript, control);
       publish(ctx);
-      if (!published) await stop(ctx);
+      if (!published) { await stop(ctx); return; }
+      // Discovery through the existing registry remains usable if the locator fails.
+      try { onReady(registry); }
+      catch (error) { report(error, ctx); }
     } catch (error) { report(error, ctx); await stop(ctx); }
   }));
   pi.on("session_shutdown", (_event, ctx) => lifecycleTask(() => stop(ctx)));
