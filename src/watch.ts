@@ -8,7 +8,7 @@ export interface WatchSink {
   event(event: BridgeEvent): void;
   retry?(error: unknown, attempt: number): void;
 }
-export interface WatchOptions { retries?: number; delayMs?: number; signal?: AbortSignal }
+export interface WatchOptions { retries?: number; delayMs?: number; signal?: AbortSignal; snapshotLimits?: { maxRows: number; maxBytes: number } }
 
 /** Reconnect only to the same runtime; never retry control operations. */
 export async function watchSession(connect: Connector, id: string, after: number | undefined, sink: WatchSink, options: WatchOptions = {}): Promise<void> {
@@ -30,7 +30,7 @@ export async function watchSession(connect: Connector, id: string, after: number
       const active = client;
       const closed = new Promise<void>(resolve => active.onClose(resolve));
       const load = async (): Promise<number> => {
-        const snapshot = await active.history();
+        const snapshot = await active.history(options.snapshotLimits);
         try { await sink.snapshot(snapshot); }
         catch (error) { sinkError = error; throw error; }
         cursor = snapshot.seq;
