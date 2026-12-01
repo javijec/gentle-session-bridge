@@ -8,7 +8,7 @@ The extension publishes minimal session metadata and opens a private Unix socket
 
 ## Development
 
-Use Node.js 24+ and npm. Development checks run locally; GitHub Actions CI is disabled. Linux is the extension host. Windows and macOS can run portable client checks and SSH smoke tests (macOS untested); local hosting on those platforms is deferred.
+Use Node.js 24+ and npm. Development checks run locally; GitHub Actions CI is disabled. Linux is the validated extension host. Windows and macOS host adapters and SSH clients are experimental pending platform-specific validation. Windows uses an authenticated Named Pipe; macOS uses a private Unix socket.
 
 ```sh
 npm run validate -- --install # first run or after dependency changes

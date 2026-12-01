@@ -1,6 +1,6 @@
 # Local and remote validation
 
-CI is intentionally disabled. Use Node.js 24+ and npm on Linux, Windows or macOS. Linux-only host tests are explicitly skipped on Windows and macOS; portable client and protocol tests still run. Local --live requires Linux; Windows/macOS must use --ssh for live testing. Run from the checkout:
+CI is intentionally disabled. Use Node.js 24+ and npm on Linux, Windows or macOS. Linux-specific tests are explicitly skipped on Windows and macOS; portable host, client and protocol tests still run. Local --live is available for experimental native hosts on Windows and macOS; real validation on these platforms is pending. Run from the checkout:
 
 ```sh
 npm run validate -- --install  # first use or dependency changes

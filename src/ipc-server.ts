@@ -1,6 +1,8 @@
 import { createServer, type Server, type Socket } from "node:net";
 import { lstatSync } from "node:fs";
 import { encodeFrame, FrameDecoder, isHello, isObject, isPing, isRequestId, isCursor, PROTOCOL_VERSION } from "./protocol.ts";
+import { localTransport, type LocalTransport } from "./platform.ts";
+import { createPipeKey, removePipeKey, securePipeServer } from "./pipe-security.ts";
 import { secureSocket, socketPath } from "./socket-path.ts";
 import { Transcript, type Snapshot } from "./transcript.ts";
 import { isControlRequest, type SessionControl } from "./control.ts";
@@ -11,6 +13,8 @@ const MAX_QUEUED_BYTES = 256 * 1024;
 
 export class IpcServer {
   readonly path: string;
+  readonly transport: LocalTransport;
+  private pipeKeyOwned = false;
   readonly instanceId: string;
   readonly transcript: Transcript;
   readonly control: SessionControl | undefined;
@@ -23,19 +27,27 @@ export class IpcServer {
     this.transcript = transcript;
     this.instanceId = instanceId;
     this.path = socketPath(instanceId);
-    this.server = createServer((socket) => this.accept(socket));
+    this.transport = localTransport();
+    if (this.transport === "pipe") {
+      const key = createPipeKey(instanceId);
+      this.pipeKeyOwned = true;
+      try { this.server = securePipeServer(instanceId, key, socket => this.accept(socket)); }
+      catch (error) { removePipeKey(instanceId); throw error; }
+      this.server.maxConnections = MAX_CLIENTS;
+    } else this.server = createServer((socket) => this.accept(socket));
     this.server.on("error", onError);
   }
 
   static async start(instanceId: string, onError: (error: Error) => void = () => {}, transcript = new Transcript(instanceId), control?: SessionControl): Promise<IpcServer> {
     const ipc = new IpcServer(instanceId, onError, transcript, control);
     // Never unlink an existing endpoint to take its place.
-    try {
+    if (ipc.transport === "unix") try {
       lstatSync(ipc.path);
       throw new Error("Socket path already exists");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
+    try {
     await new Promise<void>((resolve, reject) => {
       const onFailure = (error: Error) => reject(error);
       ipc.server.once("error", onFailure);
@@ -44,8 +56,7 @@ export class IpcServer {
         resolve();
       });
     });
-    try {
-      secureSocket(ipc.path);
+      if (ipc.transport === "unix") secureSocket(ipc.path);
     } catch (error) {
       await ipc.close();
       throw error;
@@ -139,7 +150,10 @@ export class IpcServer {
       this.closing = new Promise<void>((resolve, reject) => {
         this.server.close((error) => {
           if (error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") reject(error);
-          else resolve();
+          else {
+            try { if (this.pipeKeyOwned) { removePipeKey(this.instanceId); this.pipeKeyOwned = false; } resolve(); }
+            catch (cleanupError) { reject(cleanupError); }
+          }
         });
         for (const socket of this.clients) socket.destroy();
       });

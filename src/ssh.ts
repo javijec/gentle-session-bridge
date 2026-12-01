@@ -1,9 +1,11 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { Duplex } from "node:stream";
+import { win32 } from "node:path";
+import { psQuote } from "./platform.ts";
 import { IpcClient } from "./ipc-client.ts";
 import { isDiscoveredSession, type DiscoveredSession } from "./registry.ts";
 
-export interface SshTarget { host: string; remoteCli: string; remoteNode?: string }
+export interface SshTarget { host: string; remoteCli: string; remoteNode?: string; remotePlatform?: "unix" | "win32" }
 export type SpawnSsh = (args: readonly string[]) => ChildProcessWithoutNullStreams;
 const MAX_LIST_BYTES = 4 * 1024 * 1024;
 const SSH_TIMEOUT_MS = 20000;
@@ -16,11 +18,24 @@ export function shellQuote(value: string): string {
 
 export function sshArgs(target: SshTarget, operation: "list" | "relay", id?: string): string[] {
   if (!/^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(target.host)) throw new Error("Invalid SSH host or alias");
-  if (!target.remoteCli.startsWith("/") || (target.remoteNode !== undefined && !target.remoteNode.startsWith("/"))) {
+  const windows = target.remotePlatform === "win32";
+  const absolute = (path: string): boolean => windows ? /^[A-Za-z]:[\\\\/]/.test(path) && win32.isAbsolute(path) : path.startsWith("/");
+  if (!absolute(target.remoteCli) || (target.remoteNode !== undefined && !absolute(target.remoteNode))) {
     throw new Error("Remote CLI and optional Node executable paths must be absolute");
   }
   if (operation === "relay" && (!id || !INSTANCE.test(id))) throw new Error("Invalid instance ID");
-  const command = [target.remoteNode ?? "node", "--experimental-strip-types", target.remoteCli, operation, ...(operation === "relay" ? [id!] : [])].map(shellQuote).join(" ");
+  const argv = ["--experimental-strip-types", target.remoteCli, operation, ...(operation === "relay" ? [id!] : [])];
+  const executable = target.remoteNode ?? (windows ? "node.exe" : "node");
+  let command: string;
+  if (windows) {
+    if ([executable, ...argv].some(v => /["\x00-\x1f\x7f]/.test(v))) throw new Error("Invalid Windows remote argument");
+    // Inherit the original binary stdio handles; never use a PowerShell text pipeline.
+    const args = argv.map(v => '"' + v + '"').join(" ");
+    const script = "$ErrorActionPreference='Stop'; $i=New-Object System.Diagnostics.ProcessStartInfo; " +
+      "$i.FileName=" + psQuote(executable) + "; $i.Arguments=" + psQuote(args) +
+      "; $i.UseShellExecute=$false; $p=[System.Diagnostics.Process]::Start($i); $p.WaitForExit(); exit $p.ExitCode";
+    command = "powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand " + Buffer.from(script, "utf16le").toString("base64");
+  } else command = [executable, ...argv].map(shellQuote).join(" ");
   return ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
     "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
     "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",

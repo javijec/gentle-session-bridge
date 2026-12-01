@@ -4,8 +4,9 @@ import { join } from "node:path";
 const INSTANCE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function socketPath(instanceId: string): string {
-  if (process.platform !== "linux" || !process.getuid) throw new Error("Unix transport currently supports Linux only");
   if (!INSTANCE.test(instanceId)) throw new Error("Invalid instance ID");
+  if (process.platform === "win32") return `\\\\.\\pipe\\gentle-session-bridge-${instanceId}`;
+  if (!["linux", "darwin"].includes(process.platform) || !process.getuid) throw new Error("Unsupported IPC platform");
   const uid = process.getuid();
   // Short, fixed base avoids Linux's 108-byte sockaddr_un limit.
   const directory = join("/tmp", `gentle-session-bridge-${uid}`);
@@ -15,7 +16,7 @@ export function socketPath(instanceId: string): string {
     throw new Error("Unsafe socket directory: expected a private 0700 directory owned by the current user");
   }
   const path = join(directory, `${instanceId}.sock`);
-  if (Buffer.byteLength(path) > 107) throw new Error("Unix socket path too long");
+  if (Buffer.byteLength(path) > (process.platform === "darwin" ? 103 : 107)) throw new Error("Unix socket path too long");
   return path;
 }
 

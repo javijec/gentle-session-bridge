@@ -28,7 +28,7 @@ async function main(): Promise<void> {
   if (args[0] === "remote") {
     const [, host, remoteCli, ...rest] = args;
     if (!host || !remoteCli || rest.length === 0) throw new Error("Usage: bridge remote HOST /absolute/path/src/cli.ts COMMAND [ARGS]");
-    ssh = new SshBridge({ host, remoteCli, remoteNode: process.env.GENTLE_BRIDGE_REMOTE_NODE });
+    ssh = new SshBridge({ host, remoteCli, remoteNode: process.env.GENTLE_BRIDGE_REMOTE_NODE, remotePlatform: /^[A-Za-z]:[\\\\/]/.test(remoteCli) ? "win32" : "unix" });
     args = rest;
   }
   const [command, instanceId, ...extra] = args;
@@ -52,7 +52,7 @@ async function main(): Promise<void> {
     return;
   }
   const record = (await list()).find((entry) => entry.instanceId === instanceId);
-  if (!record || record.transport !== "unix") throw new Error("No active Unix session with that instance ID");
+  if (!record || !record.transport) throw new Error("No active session with that instance ID");
   if (record.processState === "suspended") throw new Error(`Session ${instanceId} is suspended (PID ${record.pid}); resume it before connecting`);
   if (command === "watch") { await watch(connect, instanceId, resume, !!ssh); return; }
   if (command === "chat") { await chat(instanceId, connect); return; }

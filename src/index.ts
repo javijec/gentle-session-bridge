@@ -30,7 +30,7 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
         cwd: ctx.cwd,
         model: model ? `${model.provider}/${model.id}` : null,
         status,
-        transport: "unix",
+        transport: server.transport,
       });
       published = true;
       failure = undefined;
@@ -119,7 +119,7 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
         return;
       }
       if (action) { ctx.ui.notify("Usage: /gentle-session-bridge [enable|disable|reset-control]", "warning"); return; }
-      const state = published && server ? "active; discovery enabled; transport unix" : "inactive; discovery unavailable; transport disabled";
+      const state = published && server ? `active; discovery enabled; transport ${server.transport}` : "inactive; discovery unavailable; transport disabled";
       ctx.ui.notify(`Gentle Session Bridge: ${state}; protocol v${PROTOCOL_VERSION}`, "info");
     },
   });

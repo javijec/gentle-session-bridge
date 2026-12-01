@@ -1,16 +1,13 @@
-import { createConnection } from "node:net";
 import type { Readable, Writable } from "node:stream";
 import { SessionRegistry } from "./registry.ts";
-import { socketPath, verifySocket } from "./socket-path.ts";
+import { openLocalTransport } from "./local-transport.ts";
 
 /** Raw, backpressure-aware byte relay. Never writes diagnostics to stdout. */
 export async function relay(instanceId: string, input: Readable = process.stdin, output: Writable = process.stdout): Promise<void> {
-  const record = new SessionRegistry().list().find(entry => entry.instanceId === instanceId && entry.transport === "unix");
-  if (!record) throw new Error("No active Unix session with that instance ID");
+  const record = new SessionRegistry().list().find(entry => entry.instanceId === instanceId && entry.transport !== undefined);
+  if (!record) throw new Error("No active session with that instance ID");
   if (record.processState === "suspended") throw new Error("Session is suspended");
-  const path = socketPath(instanceId);
-  verifySocket(path);
-  const socket = createConnection(path);
+  const socket = await openLocalTransport(instanceId);
   await new Promise<void>((resolve, reject) => {
     let settled = false;
     const finish = (error?: Error): void => {
@@ -28,15 +25,13 @@ export async function relay(instanceId: string, input: Readable = process.stdin,
       else output.write("", (err) => err ? reject(err) : resolve());
     };
     const failed = (error: Error): void => finish(error);
-    const timer = setTimeout(() => finish(new Error("Unix relay connect timed out")), 5000);
+    const timer = setTimeout(() => finish(new Error("Local relay connect timed out")), 5000);
     socket.on("error", failed);
     input.on("error", failed);
     output.on("error", failed);
-    socket.once("connect", () => {
-      clearTimeout(timer);
-      socket.pipe(output, { end: false });
-      input.pipe(socket);
-    });
+    clearTimeout(timer);
+    socket.pipe(output, { end: false });
+    input.pipe(socket);
     socket.once("close", (hadError) => finish(hadError ? new Error("Unix relay failed") : undefined));
     // EOF from SSH stdin closes the Unix connection, not the agent.
     input.once("end", () => socket.end());

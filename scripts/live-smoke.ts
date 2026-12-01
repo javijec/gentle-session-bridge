@@ -20,9 +20,9 @@ function matchesReply(row: HistoryRow, token: string): boolean {
   return messageTexts(row, "assistant").join("").includes(token);
 }
 
-/** Select only non-suspended Unix runtimes; do not guess among several. */
+/** Select only non-suspended runtimes; do not guess among several. */
 export function selectLiveSession(records: readonly DiscoveredSession[], instanceId?: string): DiscoveredSession {
-  const sessions = records.filter((entry) => entry.transport === "unix");
+  const sessions = records.filter((entry) => entry.transport !== undefined);
   const candidates = sessions.filter((entry) => entry.processState !== "suspended");
   const selected = instanceId ? sessions.find((entry) => entry.instanceId === instanceId)
     : candidates.length === 1 ? candidates[0] : undefined;
@@ -31,7 +31,7 @@ export function selectLiveSession(records: readonly DiscoveredSession[], instanc
   }
   if (!selected) {
     const suspended = sessions.filter(s => s.processState === "suspended");
-    throw new Error("Select an available Unix session using its instanceId. Candidate IDs: " +
+    throw new Error("Select an available session using its instanceId. Candidate IDs: " +
       (candidates.map(s => s.instanceId).join(", ") || "(none)") +
       "; suspended IDs: " + (suspended.map(s => s.instanceId).join(", ") || "(none)"));
   }
@@ -44,7 +44,7 @@ export async function liveSmoke(instanceId: string | undefined, prompt: boolean,
   const sessions = await transport.list();
   const selected = selectLiveSession(sessions, instanceId);
   for (const session of sessions) {
-    if (session.transport === "unix" && session.processState === "suspended") {
+    if (session.transport !== undefined && session.processState === "suspended") {
       console.log(`SKIP: suspended session ${session.instanceId} (PID ${session.pid})`);
     }
   }

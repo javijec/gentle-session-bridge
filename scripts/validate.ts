@@ -29,7 +29,7 @@ async function main(): Promise<void> {
     else if (arg === "--ssh") {
       const host = args[++i], remoteCli = args[++i];
       if (!host || !remoteCli) throw new Error("--ssh requires HOST and REMOTE_CLI");
-      ssh = new SshBridge({ host, remoteCli, remoteNode: process.env.GENTLE_BRIDGE_REMOTE_NODE });
+      ssh = new SshBridge({ host, remoteCli, remoteNode: process.env.GENTLE_BRIDGE_REMOTE_NODE, remotePlatform: /^[A-Za-z]:[\\\\/]/.test(remoteCli) ? "win32" : "unix" });
     } else if (arg === "--live") {
       live = true;
       const next = args[i + 1];
@@ -40,13 +40,12 @@ async function main(): Promise<void> {
   if (prompt && (!live || !id)) throw new Error("--prompt requires --live INSTANCE_ID; no automatic selection for write tests");
   const platform = process.platform;
   if (!["linux", "win32", "darwin"].includes(platform)) throw new Error("Validation supports Linux, Windows and macOS clients");
-  if (platform !== "linux" && live && !ssh) throw new Error("A local TUI host requires Linux; use --ssh HOST REMOTE_CLI --live");
   // npm is a .cmd shim on Windows; invoke npm's actual JS entrypoint with Node.
   const npmCli = process.env.npm_execpath;
   if (!npmCli && platform === "win32") throw new Error("Run through npm run validate on Windows");
   if (Number(process.versions.node.split(".")[0]) < 24) throw new Error("Node.js 24 or newer is required");
   console.log(`Gentle Session Bridge validation | ${platform} | Node ${process.version}`);
-  if (platform !== "linux") console.log("SKIP: Linux-only host integration tests; portable client tests still run");
+  if (platform !== "linux") console.log("NOTE: Linux-specific host tests skip on this platform; portable host and client tests still run");
   const passed: string[] = [];
   const run = (name: string, argv: string[]): void => {
     console.log(`\n==> ${name}`);

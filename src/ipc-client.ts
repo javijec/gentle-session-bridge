@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { createConnection } from "node:net";
 import type { Duplex } from "node:stream";
 import { encodeFrame, FrameDecoder, isObject, isCursor, isRequestId, PROTOCOL_VERSION } from "./protocol.ts";
-import { socketPath, verifySocket } from "./socket-path.ts";
+import { openLocalTransport } from "./local-transport.ts";
 import type { BridgeEvent, HistoryRow, Snapshot } from "./transcript.ts";
 import { validPrompt, type ControlRequest, type ControlReceipt } from "./control.ts";
 
@@ -48,9 +47,7 @@ export class IpcClient {
   }
 
   static async connect(instanceId: string): Promise<IpcClient> {
-    const path = socketPath(instanceId);
-    verifySocket(path);
-    return IpcClient.fromTransport(instanceId, createConnection(path));
+    return IpcClient.fromTransport(instanceId, await openLocalTransport(instanceId));
   }
 
   static async fromTransport(instanceId: string, socket: Duplex, timeout = TIMEOUT_MS): Promise<IpcClient> {

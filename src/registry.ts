@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, posix } from "node:path";
+import { isAbsolute, join, posix, win32 } from "node:path";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import type { SessionLifecycle } from "./session.ts";
 import { removeStaleSocket } from "./socket-path.ts";
+import { assertWindowsPrivate, ensurePrivateDirectory, hostPlatform, otherProcessInfo, windowsStateRoot, type LocalTransport } from "./platform.ts";
+import { removePipeKey } from "./pipe-security.ts";
 
 const INSTANCE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_RECORD_BYTES = 64 * 1024;
@@ -19,7 +21,7 @@ export interface SessionRecord extends SessionLifecycle {
   model: string | null;
   status: SessionStatus;
   updatedAt: string;
-  transport?: "unix";
+  transport?: LocalTransport;
 }
 export type ProcessState = "running" | "suspended";
 export interface DiscoveredSession extends SessionRecord { processState: ProcessState }
@@ -32,6 +34,7 @@ function missing(error: unknown): boolean {
 }
 
 export function defaultRegistryPath(): string {
+  if (process.platform === "win32") return join(windowsStateRoot(), "sessions");
   const state = process.env.XDG_STATE_HOME;
   return join(state && isAbsolute(state) ? state : join(homedir(), ".local", "state"), "gentle-session-bridge", "sessions");
 }
@@ -39,6 +42,7 @@ export function defaultRegistryPath(): string {
 /** Linux boot ID plus /proc start ticks prevents stale PID reuse. */
 export function readProcessInfo(pid: number): ProcessInfo | null {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid PID");
+  if (process.platform !== "linux") return otherProcessInfo(pid);
   let stat: string;
   try {
     stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -68,11 +72,11 @@ function isRecord(value: unknown, instanceId: string): value is SessionRecord {
   const date = (v: unknown): boolean => typeof v === "string" && Number.isFinite(Date.parse(v));
   return r.schemaVersion === 1 && r.protocolVersion === PROTOCOL_VERSION &&
     r.instanceId === instanceId && typeof r.pid === "number" && Number.isSafeInteger(r.pid) && r.pid > 0 &&
-    typeof r.processIdentity === "string" && /^[0-9a-f-]{36}:\d+$/i.test(r.processIdentity) &&
+    typeof r.processIdentity === "string" && /^(?:[0-9a-f-]{36}:\d+|darwin:[0-9a-f]{64}|win32:\d+)$/i.test(r.processIdentity) &&
     typeof r.sessionId === "string" && r.sessionId.length > 0 &&
-    typeof r.cwd === "string" && posix.isAbsolute(r.cwd) &&
+    typeof r.cwd === "string" && (r.transport === "pipe" || r.processIdentity.startsWith("win32:") ? win32.isAbsolute(r.cwd) : posix.isAbsolute(r.cwd)) &&
     (r.model === null || typeof r.model === "string") &&
-    (r.status === "idle" || r.status === "working") && (r.transport === undefined || r.transport === "unix") && date(r.startedAt) && date(r.updatedAt);
+    (r.status === "idle" || r.status === "working") && (r.transport === undefined || r.transport === "unix" || r.transport === "pipe") && date(r.startedAt) && date(r.updatedAt);
 }
 
 export function isDiscoveredSession(value: unknown): value is DiscoveredSession {
@@ -84,22 +88,20 @@ export function isDiscoveredSession(value: unknown): value is DiscoveredSession 
 
 export class SessionRegistry {
   readonly directory: string;
-  private readonly uid: number;
+  private readonly uid: number | undefined;
+  private currentIdentity: string | undefined;
 
   constructor(directory = defaultRegistryPath()) {
-    if (process.platform !== "linux" || !process.getuid) throw new Error("Session discovery currently supports Linux only");
+    hostPlatform();
     if (!isAbsolute(directory)) throw new Error("Registry directory must be absolute");
     this.directory = directory;
-    this.uid = process.getuid();
+    this.uid = process.getuid?.();
     this.ensureDirectory();
   }
 
   private ensureDirectory(): void {
-    mkdirSync(this.directory, { recursive: true, mode: 0o700 });
-    const stat = lstatSync(this.directory);
-    if (!stat.isDirectory() || stat.uid !== this.uid || (stat.mode & 0o077) !== 0) {
-      throw new Error("Session registry must be a private directory owned by the current user");
-    }
+    if (process.platform === "win32" && this.directory === defaultRegistryPath()) ensurePrivateDirectory(windowsStateRoot());
+    ensurePrivateDirectory(this.directory);
   }
 
   private path(instanceId: string): string {
@@ -109,7 +111,7 @@ export class SessionRegistry {
 
   publish(lifecycle: SessionLifecycle, metadata: SessionMetadata): SessionRecord {
     this.ensureDirectory();
-    const processIdentity = readProcessIdentity(process.pid);
+    const processIdentity = this.currentIdentity ??= readProcessIdentity(process.pid) ?? undefined;
     if (!processIdentity) throw new Error("Cannot identify current process");
     const record: SessionRecord = {
       ...metadata, ...lifecycle, schemaVersion: 1, protocolVersion: PROTOCOL_VERSION,
@@ -138,9 +140,10 @@ export class SessionRegistry {
     const path = this.path(instanceId);
     let fd: number | undefined;
     try {
-      fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      if (process.platform === "win32") assertWindowsPrivate(path);
+      fd = openSync(path, process.platform === "win32" ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const stat = fstatSync(fd);
-      if (!stat.isFile() || stat.uid !== this.uid || (stat.mode & 0o077) !== 0 || stat.size > MAX_RECORD_BYTES) return null;
+      if (!stat.isFile() || (process.platform !== "win32" && (stat.uid !== this.uid || (stat.mode & 0o077) !== 0)) || stat.size > MAX_RECORD_BYTES) return null;
       const value: unknown = JSON.parse(readFileSync(fd, "utf8"));
       if (!isRecord(value, instanceId)) return null;
       // Return only known fields, not arbitrary data from disk.
@@ -169,6 +172,9 @@ export class SessionRegistry {
       if (!actual || actual.identity !== record.processIdentity) {
         if (record.transport === "unix") {
           try { removeStaleSocket(id); } catch { /* Unsafe or inaccessible endpoint: never unlink it. */ }
+        }
+        if (record.transport === "pipe" && process.platform === "win32") {
+          try { removePipeKey(id); } catch { /* Leave inaccessible credentials alone. */ }
         }
         this.remove(id);
         continue;
