@@ -3,6 +3,7 @@ import { lstatSync } from "node:fs";
 import { encodeFrame, FrameDecoder, isHello, isObject, isPing, isRequestId, isCursor, PROTOCOL_VERSION } from "./protocol.ts";
 import { secureSocket, socketPath } from "./socket-path.ts";
 import { Transcript, type Snapshot } from "./transcript.ts";
+import { isControlRequest, type SessionControl } from "./control.ts";
 
 const MAX_CLIENTS = 32;
 const HANDSHAKE_TIMEOUT_MS = 5000;
@@ -12,11 +13,13 @@ export class IpcServer {
   readonly path: string;
   readonly instanceId: string;
   readonly transcript: Transcript;
+  readonly control: SessionControl | undefined;
   private readonly server: Server;
   private readonly clients = new Set<Socket>();
   private closing: Promise<void> | undefined;
 
-  private constructor(instanceId: string, onError: (error: Error) => void, transcript: Transcript) {
+  private constructor(instanceId: string, onError: (error: Error) => void, transcript: Transcript, control?: SessionControl) {
+    this.control = control;
     this.transcript = transcript;
     this.instanceId = instanceId;
     this.path = socketPath(instanceId);
@@ -24,8 +27,8 @@ export class IpcServer {
     this.server.on("error", onError);
   }
 
-  static async start(instanceId: string, onError: (error: Error) => void = () => {}, transcript = new Transcript(instanceId)): Promise<IpcServer> {
-    const ipc = new IpcServer(instanceId, onError, transcript);
+  static async start(instanceId: string, onError: (error: Error) => void = () => {}, transcript = new Transcript(instanceId), control?: SessionControl): Promise<IpcServer> {
+    const ipc = new IpcServer(instanceId, onError, transcript, control);
     // Never unlink an existing endpoint to take its place.
     try {
       lstatSync(ipc.path);
@@ -103,7 +106,10 @@ export class IpcServer {
           if (isPing(value)) { send({ type: "pong", id: value.id }); return; }
           if (!isObject(value) || !isRequestId(value.id)) { fail("invalid_request"); return; }
           const id = value.id;
-          if (value.type === "snapshot") {
+          if (isControlRequest(value)) {
+            const receipt = this.control?.handle(value) ?? { type: "control_result", id, action: value.type, ok: false, code: "disabled" };
+            send(receipt);
+          } else if (value.type === "snapshot") {
             unsubscribe?.(); unsubscribe = undefined;
             snapshot = this.transcript.snapshot();
             send({ type: "snapshot_ok", id, seq: snapshot.seq, count: snapshot.rows.length, status: snapshot.status });
@@ -129,6 +135,7 @@ export class IpcServer {
 
   close(): Promise<void> {
     if (!this.closing) {
+      this.control?.close();
       this.closing = new Promise<void>((resolve, reject) => {
         this.server.close((error) => {
           if (error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") reject(error);

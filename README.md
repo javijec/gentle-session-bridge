@@ -2,9 +2,9 @@
 
 An independent Pi extension for attaching multiple clients to the same running agent session, locally or over SSH. Designed for Pi and Gentle Shell, without Pi RPC mode, Desktop Feed, Herdr Core, or a standalone daemon.
 
-## Status: stage 4 — read-only transcript and live events
+## Status: stage 5 — bidirectional local control
 
-The extension publishes minimal session metadata and opens a private Unix socket per UI-enabled session. Multiple clients can negotiate protocol v1 and ping the same runtime. Stages 1–3 were validated locally on Linux by the maintainer; stage 4 awaits validation. History and live events are read-only; no remote access or prompt actions yet.
+The extension publishes minimal session metadata and opens a private Unix socket per UI-enabled session. Multiple clients can negotiate protocol v1 and ping the same runtime. Stages 1–4 were validated locally on Linux by the maintainer; stage 5 awaits validation. External prompts and abort use the original host API, with explicit per-runtime opt-in. No remote SSH yet.
 
 ## Development
 
@@ -24,5 +24,7 @@ To list sessions from another terminal, run `npm run --silent sessions`. See [di
 To test the connection, run `npm run --silent bridge -- ping INSTANCE_ID` or `npm run --silent bridge -- connect INSTANCE_ID`. See [IPC](docs/IPC.md).
 
 Run `npm run --silent bridge -- history INSTANCE_ID` for a snapshot or `npm run --silent bridge -- watch INSTANCE_ID` for a snapshot followed by JSON event lines. See [transcript](docs/TRANSCRIPT.md).
+
+To allow external prompts, type `/gentle-session-bridge enable` in the TUI. Then use `npm run --silent bridge -- chat INSTANCE_ID` or `send INSTANCE_ID "prompt"`. See [control](docs/CONTROL.md).
 
 See [architecture](docs/ARCHITECTURE.md), [protocol](docs/PROTOCOL.md) and [roadmap](docs/ROADMAP.md).

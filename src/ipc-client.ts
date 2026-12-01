@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
-import { encodeFrame, FrameDecoder, isObject, isCursor, PROTOCOL_VERSION } from "./protocol.ts";
+import { encodeFrame, FrameDecoder, isObject, isCursor, isRequestId, PROTOCOL_VERSION } from "./protocol.ts";
 import { socketPath, verifySocket } from "./socket-path.ts";
 import type { BridgeEvent, HistoryRow, Snapshot } from "./transcript.ts";
+import { validPrompt, type ControlRequest, type ControlReceipt } from "./control.ts";
 
 const TIMEOUT_MS = 5000;
 
@@ -85,6 +86,27 @@ export class IpcClient {
       throw new Error("Invalid ping response");
     }
     return id;
+  }
+
+  private async controlRequest(request: ControlRequest): Promise<ControlReceipt> {
+    if (!isRequestId(request.id)) throw new Error("Invalid request ID");
+    const response = await this.exchange(request);
+    if (!isObject(response) || response.type !== "control_result" || response.id !== request.id ||
+        response.action !== request.type || typeof response.ok !== "boolean" || typeof response.code !== "string" ||
+        !["dispatched", "abort_requested", "busy", "idle", "disabled", "invalid_prompt", "id_conflict", "receipt_limit", "host_error", "dispatch_uncertain"].includes(response.code) ||
+        response.ok !== (response.code === (request.type === "send_prompt" ? "dispatched" : "abort_requested"))) {
+      this.close(); throw new Error("Invalid control receipt");
+    }
+    return response as unknown as ControlReceipt;
+  }
+
+  sendPrompt(text: string, id = randomUUID() as string): Promise<ControlReceipt> {
+    if (!validPrompt(text)) return Promise.reject(new Error("Prompt must be nonempty plain text (max 16 KiB, no leading slash or bang)"));
+    return this.controlRequest({ type: "send_prompt", id, text });
+  }
+
+  abort(id = randomUUID() as string): Promise<ControlReceipt> {
+    return this.controlRequest({ type: "abort", id });
   }
 
   async history(): Promise<Snapshot> {

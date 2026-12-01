@@ -4,6 +4,7 @@ import { createSessionLifecycle, type SessionLifecycle } from "./session.ts";
 import { SessionRegistry, type SessionStatus } from "./registry.ts";
 import { IpcServer } from "./ipc-server.ts";
 import { Transcript } from "./transcript.ts";
+import { SessionControl } from "./control.ts";
 
 export default function gentleSessionBridge(pi: ExtensionAPI): void { registerBridge(pi); }
 
@@ -66,14 +67,22 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
       lifecycle = createSessionLifecycle();
       status = "idle";
       const transcript = new Transcript(lifecycle.instanceId, ctx.sessionManager.getBranch());
-      server = await IpcServer.start(lifecycle.instanceId, (error) => report(error, ctx), transcript);
+      const control = new SessionControl({
+        isIdle: () => ctx.isIdle(),
+        hasPendingMessages: () => ctx.hasPendingMessages(),
+        sendPrompt: (text) => { pi.sendUserMessage(text); },
+        abort: () => { ctx.abort(); },
+      });
+      // External mutation is a separate, explicit opt-in for each runtime.
+      server = await IpcServer.start(lifecycle.instanceId, (error) => report(error, ctx), transcript, control);
       publish(ctx);
       if (!published) await stop(ctx);
     } catch (error) { report(error, ctx); await stop(ctx); }
   }));
   pi.on("session_shutdown", (_event, ctx) => lifecycleTask(() => stop(ctx)));
-  pi.on("agent_start", (_event, ctx) => { status = "working"; publish(ctx); server?.transcript.agent(true); });
+  pi.on("agent_start", (_event, ctx) => { status = "working"; publish(ctx); server?.control?.agentStarted(); server?.transcript.agent(true); });
   pi.on("agent_end", (_event, ctx) => {
+    server?.control?.agentEnded();
     status = "idle"; publish(ctx);
     server?.transcript.reconcile(ctx.sessionManager.getBranch());
     server?.transcript.agent(false);
@@ -89,9 +98,23 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
   pi.on("model_select", (event, ctx) => publish(ctx, event.model));
 
   pi.registerCommand("gentle-session-bridge", {
-    description: "Show Gentle Session Bridge discovery and IPC status",
-    handler: async (_args, ctx) => {
+    description: "Show bridge status or enable/disable/reset external control",
+    handler: async (args, ctx) => {
       if (!ctx.hasUI) return;
+      const action = args.trim();
+      const control = server?.control;
+      if (action === "enable" || action === "disable") {
+        if (!control) { ctx.ui.notify("Gentle Session Bridge: control unavailable", "warning"); return; }
+        control.setEnabled(action === "enable");
+        ctx.ui.notify(`Gentle Session Bridge: external control ${control.isEnabled ? "enabled" : "disabled"}`, "info");
+        return;
+      }
+      if (action === "reset-control") {
+        const cleared = control?.clearUnconfirmed();
+        ctx.ui.notify(cleared ? "Gentle Session Bridge: unconfirmed dispatch cleared" : "Gentle Session Bridge: no safe dispatch reset available", cleared ? "info" : "warning");
+        return;
+      }
+      if (action) { ctx.ui.notify("Usage: /gentle-session-bridge [enable|disable|reset-control]", "warning"); return; }
       const state = published && server ? "active; discovery enabled; transport unix" : "inactive; discovery unavailable; transport disabled";
       ctx.ui.notify(`Gentle Session Bridge: ${state}; protocol v${PROTOCOL_VERSION}`, "info");
     },

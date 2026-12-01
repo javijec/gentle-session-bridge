@@ -8,6 +8,8 @@ Discovery is separate from conversation history. A per-user registry may hold on
 
 The runtime owns authoritative history and event order. Clients render confirmed events, not speculative independent histories. Snapshots and sequence numbers are needed for attach/reconnect. Prompt admission must respect the host's busy state and existing permission hooks. Do not bypass trust prompts or model/tool approvals. Multiple clients should not race to resolve the same interactive request.
 
-Stage 3 adds a private Unix listener per session, concurrent clients and a versioned handshake/ping protocol. See [discovery](DISCOVERY.md) and [IPC](IPC.md). No external agent control exists yet.
+Stage 3 adds a private Unix listener per session, concurrent clients and a versioned handshake/ping protocol. See [discovery](DISCOVERY.md) and [IPC](IPC.md). Stage 5 adds opt-in external agent control through Pi's public APIs.
 
 Stage 4 projects the host's selected branch and live events into a read-only transcript with stable runtime IDs, immutable paged snapshots and bounded sequence replay. See [transcript](TRANSCRIPT.md).
+
+Stage 5 serializes external prompt admission, preserves host input/approval hooks, and returns request receipts. The transcript is still fed only by host events. See [control](CONTROL.md).

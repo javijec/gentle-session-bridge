@@ -13,7 +13,11 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   const registry = new SessionRegistry(join(root, "sessions"));
   const notices: string[] = [];
   let sessionId = "first";
+  let idle = true;
+  let aborted = 0;
+  const prompts: string[] = [];
   const ctx = {
+    isIdle: () => idle, hasPendingMessages: () => false, abort: () => { aborted++; },
     hasUI: true, cwd: process.cwd(), model: { provider: "provider", id: "model" },
     sessionManager: { getSessionId: () => sessionId, getBranch: () => [] },
     ui: { notify: (message: string) => { notices.push(message); } },
@@ -23,6 +27,7 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   const events = new Map<string, Handler>();
   const commands = new Map<string, Command>();
   const host = {
+    sendUserMessage: (text: string) => { prompts.push(text); },
     on: (name: string, handler: Handler) => events.set(name, handler),
     registerCommand: (name: string, options: { handler: Command }) => commands.set(name, options.handler),
   };
@@ -47,14 +52,23 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   const initial = await client.history();
   assert.equal(initial.rows.length, 0);
   const received: string[] = [];
+  assert.equal((await client.sendPrompt("from cli", "before-enable")).code, "disabled");
+  await command("enable", ctx);
+  assert.equal((await client.sendPrompt("from cli", "prompt-1")).code, "dispatched");
+  assert.deepEqual(prompts, ["from cli"]);
+  assert.equal((await client.history()).rows.length, 0);
   assert.ok(await client.subscribe(initial.seq, (event) => received.push(event.kind)));
+  idle = false;
   await emit("agent_start");
+  assert.equal((await client.abort("abort-1")).code, "abort_requested");
+  assert.equal(aborted, 1);
   assert.equal(registry.list()[0]?.status, "working");
   await emit("model_select", { model: { provider: "new", id: "model" } });
   assert.equal(registry.list()[0]?.model, "new/model");
   ctx.model = { provider: "new", id: "model" };
   await emit("message_start", { message: { role: "user", content: "hello", timestamp: 1 } });
   await emit("message_end", { message: { role: "user", content: "hello", timestamp: 1 } });
+  idle = true;
   await emit("agent_end");
   await client.ping();
   assert.deepEqual(received, ["agent.start", "message.start", "message.end", "history.reset", "agent.end"]);
@@ -67,10 +81,13 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   await emit("session_start");
   assert.equal(registry.list()[0]?.sessionId, "second");
   assert.notEqual(registry.list()[0]?.instanceId, first.instanceId);
+  const second = await IpcClient.connect(registry.list()[0]!.instanceId);
+  try { assert.equal((await second.sendPrompt("new session", "new")).code, "disabled"); } finally { second.close(); }
   await emit("session_shutdown");
   await command("", ctx);
   await command("", { ...ctx, hasUI: false });
   assert.deepEqual(notices, [
+    "Gentle Session Bridge: external control enabled",
     "Gentle Session Bridge: active; discovery enabled; transport unix; protocol v1",
     "Gentle Session Bridge: inactive; discovery unavailable; transport disabled; protocol v1",
   ]);

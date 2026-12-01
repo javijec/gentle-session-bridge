@@ -1,4 +1,7 @@
 import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
+import { chat } from "./chat.ts";
+import { isRequestId } from "./protocol.ts";
 import { SessionRegistry } from "./registry.ts";
 import { IpcClient } from "./ipc-client.ts";
 
@@ -46,19 +49,38 @@ async function main(): Promise<void> {
     return;
   }
   const resume = command === "watch" && extra.length === 2 && extra[0] === "--after" && /^\d+$/.test(extra[1] ?? "") ? Number(extra[1]) : undefined;
-  if (!command || !["ping", "connect", "history", "watch"].includes(command) || !instanceId || (extra.length && (resume === undefined || !Number.isSafeInteger(resume)))) {
-    console.error("Usage: node --experimental-strip-types src/cli.ts list | ping <instance-id> | connect <instance-id> | history <instance-id> | watch <instance-id> [--after SEQ]");
+  const requestId = command === "send" && extra.length === 3 && extra[1] === "--id" ? extra[2]
+    : command === "abort" && extra.length === 2 && extra[0] === "--id" ? extra[1] : undefined;
+  const valid = command === "send" ? (extra.length === 1 || (extra.length === 3 && isRequestId(requestId)))
+    : command === "abort" ? (extra.length === 0 || (extra.length === 2 && isRequestId(requestId)))
+    : command === "watch" ? (extra.length === 0 || (resume !== undefined && Number.isSafeInteger(resume)))
+    : extra.length === 0;
+  if (!command || !["ping", "connect", "history", "watch", "send", "abort", "chat"].includes(command) || !instanceId || !valid) {
+    console.error("Usage: node --experimental-strip-types src/cli.ts list | ping <instance-id> | connect <instance-id> | history <instance-id> | watch <instance-id> [--after SEQ] | send <instance-id> <text> [--id ID] | abort <instance-id> [--id ID] | chat <instance-id>");
     process.exitCode = 2;
     return;
   }
   const record = new SessionRegistry().list().find((entry) => entry.instanceId === instanceId);
   if (!record || record.transport !== "unix") throw new Error("No active Unix session with that instance ID");
   if (command === "watch") { await watch(instanceId, resume); return; }
+  if (command === "chat") { await chat(instanceId); return; }
   const client = await IpcClient.connect(instanceId);
   try {
     if (command === "ping") {
       const id = await client.ping();
       console.log(JSON.stringify({ type: "pong", id, instanceId }));
+      return;
+    }
+    if (command === "send" || command === "abort") {
+      const id = requestId ?? randomUUID();
+      try {
+        const receipt = command === "send" ? await client.sendPrompt(extra[0] ?? "", id) : await client.abort(id);
+        console.log(JSON.stringify(receipt));
+        if (!receipt.ok) process.exitCode = 1;
+      } catch (error) {
+        console.error(`Request ${id}: outcome unconfirmed; inspect the transcript before retrying with the same ID.`);
+        throw error;
+      }
       return;
     }
     if (command === "history") {
