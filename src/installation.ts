@@ -3,7 +3,7 @@
  */
 import { randomUUID } from "node:crypto";
 import {
-  closeSync, constants, fstatSync, lstatSync, openSync, readSync, readFileSync,
+  closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, readFileSync,
   renameSync, rmSync, writeFileSync,
 } from "node:fs";
 import { userInfo } from "node:os";
@@ -55,6 +55,8 @@ function copy(value: Installation): Installation {
 
 export function describeInstallation(registry: string): Installation {
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version?: unknown };
+  const compiled = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+  const cli = existsSync(compiled) ? compiled : fileURLToPath(new URL("./cli.ts", import.meta.url));
   const value = {
     schemaVersion: INSTALLATION_SCHEMA,
     protocolVersion: PROTOCOL_VERSION,
@@ -62,10 +64,10 @@ export function describeInstallation(registry: string): Installation {
     platform: hostPlatform(),
     arch: process.arch,
     node: process.execPath,
-    cli: fileURLToPath(new URL("./cli.ts", import.meta.url)),
+    cli,
     registry,
   };
-  if (!validInstallation(value)) throw new Error("Invalid bridge installation metadata");
+  if (!validInstallation(value) || !existsSync(cli)) throw new Error("Invalid bridge installation metadata or missing CLI");
   return value;
 }
 
