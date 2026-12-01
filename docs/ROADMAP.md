@@ -17,6 +17,12 @@
    - 8G.7: Machine Manager settings.
    - 8G.8: cross-platform validation.
 9. Desktop chat integration.
+   - 9A: bounded read-only desktop history and live stream.
+   - 9B: native external agent tabs and independent lifecycle.
+   - 9C: native transcript, scrolling, rich content and streaming.
+   - 9D: explicit opt-in prompt submission and receipts.
+   - 9E: abort and status synchronization.
+   - 9F: multi-client, reconnect and cross-platform validation.
 10. Machines and extension installer.
 11. Advanced Gentle Shell actions, permission and modal compatibility.
 12. Hardening, interoperability tests and release.
