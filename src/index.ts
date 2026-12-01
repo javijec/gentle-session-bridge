@@ -5,6 +5,7 @@ import { SessionRegistry, type SessionStatus } from "./registry.ts";
 import { IpcServer } from "./ipc-server.ts";
 import { Transcript } from "./transcript.ts";
 import { SessionControl } from "./control.ts";
+import { localDiagnostics } from "./diagnostics.ts";
 
 export default function gentleSessionBridge(pi: ExtensionAPI): void { registerBridge(pi); }
 
@@ -102,7 +103,7 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
   pi.on("model_select", (event, ctx) => publish(ctx, event.model));
 
   pi.registerCommand("gentle-session-bridge", {
-    description: "Show bridge status or enable/disable/reset external control",
+    description: "Show bridge status, diagnostics or enable/disable/reset external control",
     handler: async (args, ctx) => {
       if (!ctx.hasUI) return;
       const action = args.trim();
@@ -118,7 +119,18 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
         ctx.ui.notify(cleared ? "Gentle Session Bridge: unconfirmed dispatch cleared" : "Gentle Session Bridge: no safe dispatch reset available", cleared ? "info" : "warning");
         return;
       }
-      if (action) { ctx.ui.notify("Usage: /gentle-session-bridge [enable|disable|reset-control]", "warning"); return; }
+      if (action === "diagnose") {
+        try {
+          const d = localDiagnostics(registry?.directory, lifecycle?.instanceId);
+          ctx.ui.notify(`Bridge diagnostic: ${d.platform}/${d.runtime}; PID ${d.pid}; instance ${d.instanceId ?? "none"}`, "info");
+          ctx.ui.notify(`Registry: ${d.registryPath}; record exists: ${d.recordExists ?? "n/a"}; IDs: ${d.registry.ids.length}`, "info");
+          if (d.credentialsPath) ctx.ui.notify(`Credentials: ${d.credentialsPath}; key exists: ${d.credentialExists ?? "n/a"}`, "info");
+          ctx.ui.notify(`LOCALAPPDATA: ${d.localAppData ?? "(unset)"}; process identity: ${d.processInfo?.identity ?? d.processError ?? "unavailable"}; published: ${published}`, "info");
+          if (failure) ctx.ui.notify(`Last bridge error: ${failure}`, "warning");
+        } catch (error) { report(error, ctx); }
+        return;
+      }
+      if (action) { ctx.ui.notify("Usage: /gentle-session-bridge [enable|disable|reset-control|diagnose]", "warning"); return; }
       const state = published && server ? `active; discovery enabled; transport ${server.transport}` : "inactive; discovery unavailable; transport disabled";
       ctx.ui.notify(`Gentle Session Bridge: ${state}; protocol v${PROTOCOL_VERSION}`, "info");
     },

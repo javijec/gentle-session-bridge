@@ -9,3 +9,6 @@ macOS and Windows require additional regression coverage; Linux-specific permiss
 The portable test suite also probes the PSK channel on every OS using its native IPC endpoint, including rejection of plaintext and wrong keys. The Windows ACL and SSH process-launch implementation still needs real Windows execution. Windows uses a longer SSH timeout for PowerShell-based local discovery. macOS process start time is second-resolution; fine-grained process identity and security hardening remain release gates.
 
 Windows ACL inspection uses .NET Framework File/Directory.GetAccessControl directly from Windows PowerShell 5.1 rather than importing Microsoft.PowerShell.Security. It verifies the same owner, reparse-point, inheritance and allowed SID restrictions and fails closed with concise diagnostics if the security check fails.
+
+## Discovery diagnostics
+If the TUI reports active but the client lists no sessions, run /gentle-session-bridge diagnose in the TUI and npm run --silent bridge -- diagnose in a separate local shell. Compare registry and credential paths, instance IDs and host process identity. These diagnostics do not read credential contents, create directories or remove records. Different LOCALAPPDATA values or a different runtime environment may explain a missing record; do not change permissions or delete state to troubleshoot.

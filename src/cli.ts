@@ -6,6 +6,7 @@ import { SessionRegistry } from "./registry.ts";
 import { IpcClient } from "./ipc-client.ts";
 import { SshBridge } from "./ssh.ts";
 import { relay } from "./relay.ts";
+import { localDiagnostics } from "./diagnostics.ts";
 import { watchSession, type Connector } from "./watch.ts";
 
 async function watch(connect: Connector, instanceId: string, resume: number | undefined, remote: boolean): Promise<void> {
@@ -32,6 +33,10 @@ async function main(): Promise<void> {
     args = rest;
   }
   const [command, instanceId, ...extra] = args;
+  if (command === "diagnose" && !ssh && !instanceId && extra.length === 0) {
+    console.log(JSON.stringify(localDiagnostics(), null, 2));
+    return;
+  }
   if (command === "relay" && !ssh && instanceId && extra.length === 0) { await relay(instanceId); return; }
   const list = () => ssh ? ssh.list() : Promise.resolve(new SessionRegistry().list());
   const connect: Connector = id => ssh ? ssh.connect(id) : IpcClient.connect(id);
@@ -47,7 +52,7 @@ async function main(): Promise<void> {
     : command === "watch" ? (extra.length === 0 || (resume !== undefined && Number.isSafeInteger(resume)))
     : extra.length === 0;
   if (!command || !["ping", "connect", "history", "watch", "send", "abort", "chat"].includes(command) || !instanceId || !valid) {
-    console.error("Usage: node --experimental-strip-types src/cli.ts list | ping <instance-id> | connect <instance-id> | history <instance-id> | watch <instance-id> [--after SEQ] | send <instance-id> <text> [--id ID] | abort <instance-id> [--id ID] | chat <instance-id>");
+    console.error("Usage: node --experimental-strip-types src/cli.ts list | diagnose | ping <instance-id> | connect <instance-id> | history <instance-id> | watch <instance-id> [--after SEQ] | send <instance-id> <text> [--id ID] | abort <instance-id> [--id ID] | chat <instance-id>");
     process.exitCode = 2;
     return;
   }
