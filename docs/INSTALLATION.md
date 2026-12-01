@@ -60,8 +60,23 @@ gentle-session-bridge relay INSTANCE_ID
 ```
 
 The existing explicit CLI and Rust helper interface remains compatible.
-Stage 8G.2 will add GPUI local discovery from the locator. Stage 8G.3
-will probe it remotely over SSH and handle noninteractive environments;
-no SSH credentials, installation automation or GPUI changes are included
-in 8G.1. A custom registry path is advertised here; automatically using it
-when the caller's environment differs is a later integration task.
+Stage 8G.2 uses this locator for local discovery in GPUI. Stage 8G.3
+will probe it remotely over SSH and handle noninteractive environments.
+No SSH credentials or installation automation are included in 8G.1–8G.2.
+
+## Stage 8G.2 — local desktop discovery
+
+The CLI now supports desktop-list and desktop-attach INSTANCE_ID. These
+commands use the optional GENTLE_BRIDGE_DESKTOP_REGISTRY environment variable
+for the actual advertised registry, rather than guessing the TUI environment.
+desktop-list emits the version-1 sessions envelope; desktop-attach emits
+the same version-1 attachment acknowledgement as the Rust discovery helper
+after verifying hello and ping, then pings every five seconds. EOF or a byte
+on stdin closes the client; no agent prompt, abort or process control is sent.
+
+The desktop can now launch the registered Node and CLI directly. Rebuild
+the JavaScript distribution after updating the checkout, then start the
+extension once to register it. Existing Rust helper commands remain unchanged.
+The Linux extension lifecycle test also exercises the direct CLI and checks
+that the original runtime survives detach. Remote automatic resolution is
+not part of 8G.2.
