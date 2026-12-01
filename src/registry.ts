@@ -21,6 +21,9 @@ export interface SessionRecord extends SessionLifecycle {
   updatedAt: string;
   transport?: "unix";
 }
+export type ProcessState = "running" | "suspended";
+export interface DiscoveredSession extends SessionRecord { processState: ProcessState }
+export interface ProcessInfo { identity: string; state: ProcessState }
 export type SessionMetadata = Pick<SessionRecord, "sessionId" | "cwd" | "model" | "status" | "transport">;
 
 function missing(error: unknown): boolean {
@@ -34,7 +37,7 @@ export function defaultRegistryPath(): string {
 }
 
 /** Linux boot ID plus /proc start ticks prevents stale PID reuse. */
-export function readProcessIdentity(pid: number): string | null {
+export function readProcessInfo(pid: number): ProcessInfo | null {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid PID");
   let stat: string;
   try {
@@ -52,7 +55,11 @@ export function readProcessIdentity(pid: number): string | null {
   if (state === "Z" || state === "X" || state === "x") return null;
   const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
   if (!INSTANCE.test(boot)) throw new Error("Invalid Linux boot ID");
-  return `${boot}:${start}`;
+  return { identity: `${boot}:${start}`, state: state === "T" || state === "t" ? "suspended" : "running" };
+}
+
+export function readProcessIdentity(pid: number): string | null {
+  return readProcessInfo(pid)?.identity ?? null;
 }
 
 function isRecord(value: unknown, instanceId: string): value is SessionRecord {
@@ -140,26 +147,27 @@ export class SessionRegistry {
     }
   }
 
-  list(): SessionRecord[] {
+  list(): DiscoveredSession[] {
     this.ensureDirectory();
-    const active: SessionRecord[] = [];
+    const active: DiscoveredSession[] = [];
     for (const entry of readdirSync(this.directory, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
       const id = entry.name.slice(0, -5);
       if (!INSTANCE.test(id)) continue;
       const record = this.read(id);
       if (!record) continue;
-      let actual: string | null;
-      try { actual = readProcessIdentity(record.pid); }
+      let actual: ProcessInfo | null;
+      try { actual = readProcessInfo(record.pid); }
       catch { continue; } // Cannot prove death: do not delete.
-      if (actual !== record.processIdentity) {
+      if (!actual || actual.identity !== record.processIdentity) {
         if (record.transport === "unix") {
           try { removeStaleSocket(id); } catch { /* Unsafe or inaccessible endpoint: never unlink it. */ }
         }
         this.remove(id);
         continue;
       }
-      active.push(record);
+      // Kernel process state is derived at discovery time, never persisted as agent status.
+      active.push({ ...record, processState: actual.state });
     }
     return active.sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.instanceId.localeCompare(b.instanceId));
   }

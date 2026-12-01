@@ -7,7 +7,7 @@ const usage = `Usage: npm run validate -- [--install] [--audit] [--live [INSTANC
   No flags: typecheck, all tests, npm pack dry-run (no real agent required).
   --install: run npm install first.
   --audit: also run npm audit (reports vulnerabilities; never fixes them).
-  --live: verify an existing idle Gentle Shell session; select automatically only if exactly one is active.
+  --live: verify an existing idle Gentle Shell session; select automatically only if exactly one is not suspended.
   --prompt: additionally send one test prompt (requires --live with an explicit instance ID and TUI opt-in).
 `;
 

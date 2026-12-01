@@ -62,6 +62,7 @@ async function main(): Promise<void> {
   }
   const record = new SessionRegistry().list().find((entry) => entry.instanceId === instanceId);
   if (!record || record.transport !== "unix") throw new Error("No active Unix session with that instance ID");
+  if (record.processState === "suspended") throw new Error(`Session ${instanceId} is suspended (PID ${record.pid}); resume it before connecting`);
   if (command === "watch") { await watch(instanceId, resume); return; }
   if (command === "chat") { await chat(instanceId); return; }
   const client = await IpcClient.connect(instanceId);

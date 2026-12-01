@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { IpcClient } from "../src/ipc-client.ts";
-import { SessionRegistry } from "../src/registry.ts";
+import { SessionRegistry, type DiscoveredSession } from "../src/registry.ts";
 import { isObject } from "../src/protocol.ts";
 import type { BridgeEvent, HistoryRow } from "../src/transcript.ts";
 
@@ -13,13 +13,32 @@ function matchesPrompt(row: HistoryRow, text: string): boolean {
   return Array.isArray(content) && content.some((part) => isObject(part) && part.type === "text" && part.text === text);
 }
 
+/** Select only non-suspended Unix runtimes; do not guess among several. */
+export function selectLiveSession(records: readonly DiscoveredSession[], instanceId?: string): DiscoveredSession {
+  const sessions = records.filter((entry) => entry.transport === "unix");
+  const candidates = sessions.filter((entry) => entry.processState !== "suspended");
+  const selected = instanceId ? sessions.find((entry) => entry.instanceId === instanceId)
+    : candidates.length === 1 ? candidates[0] : undefined;
+  if (selected?.processState === "suspended") {
+    throw new Error(`Session ${selected.instanceId} is suspended (PID ${selected.pid}); resume it first`);
+  }
+  if (!selected) {
+    const suspended = sessions.filter(s => s.processState === "suspended");
+    throw new Error("Select an available Unix session using its instanceId. Candidate IDs: " +
+      (candidates.map(s => s.instanceId).join(", ") || "(none)") +
+      "; suspended IDs: " + (suspended.map(s => s.instanceId).join(", ") || "(none)"));
+  }
+  return selected;
+}
+
 export async function liveSmoke(instanceId: string | undefined, prompt: boolean): Promise<void> {
   const registry = new SessionRegistry();
-  const sessions = registry.list().filter((entry) => entry.transport === "unix");
-  const selected = instanceId ? sessions.find((entry) => entry.instanceId === instanceId)
-    : sessions.length === 1 ? sessions[0] : undefined;
-  if (!selected) {
-    throw new Error("Select an active session using its instanceId. Active IDs: " + (sessions.map(s => s.instanceId).join(", ") || "(none)"));
+  const sessions = registry.list();
+  const selected = selectLiveSession(sessions, instanceId);
+  for (const session of sessions) {
+    if (session.transport === "unix" && session.processState === "suspended") {
+      console.log(`SKIP: suspended session ${session.instanceId} (PID ${session.pid})`);
+    }
   }
   if (selected.status !== "idle") throw new Error("The selected session must be idle; do not interact with it during the smoke test");
   if (prompt && !instanceId) throw new Error("Write test requires an explicit instance ID");

@@ -8,7 +8,7 @@ npm run validate               # normal regression run
 npm run validate -- --audit    # additionally report vulnerabilities; no automatic fixes
 ```
 
-The runner stops on the first failure, returns a nonzero exit code, and reports passing steps. It runs TypeScript typechecking (including scripts), all tests/*.test.ts files, and npm pack --dry-run. Existing automated tests cover lifecycle, discovery, stale PID/socket cleanup (including a disposable child process), IPC, framing, concurrent clients, transcript, replay, compaction, prompt admission, duplicate IDs, abort and permission revocation using test fixtures. No real model request is made by the default suite.
+The runner stops on the first failure, returns a nonzero exit code, and reports passing steps. It runs TypeScript typechecking (including scripts), all tests/*.test.ts files, and npm pack --dry-run. Existing automated tests cover lifecycle, discovery, stale PID/socket cleanup and SIGSTOP/SIGCONT suspend/resume (using a disposable child process), IPC, framing, concurrent clients, transcript, replay, compaction, prompt admission, duplicate IDs, abort and permission revocation using test fixtures. No real model request is made by the default suite.
 
 ## Real host smoke test
 
@@ -22,7 +22,7 @@ npm run validate -- --live
 # or select explicitly when several sessions are open:
 npm run validate -- --live INSTANCE_ID
 ```
-The script selects automatically only when exactly one active Unix session exists. It checks real discovery, two concurrent clients, equal idle snapshots, unique row IDs, subscriptions, disconnect/reconnect and that the host remains registered. It prints no conversation content.
+The script selects automatically only when exactly one non-suspended Unix session exists. Suspended sessions remain listed, are explicitly skipped and are never killed, resumed or deleted by the runner. Multiple non-suspended sessions still require an instance ID; choosing a suspended ID returns an explicit error. It checks real discovery, two concurrent clients, equal idle snapshots, unique row IDs, subscriptions, disconnect/reconnect and that the host remains registered. It prints no conversation content.
 
 To additionally test a real prompt, explicitly enable control in the disposable TUI with /gentle-session-bridge enable, obtain its instanceId from npm run --silent sessions, and run:
 ```sh
