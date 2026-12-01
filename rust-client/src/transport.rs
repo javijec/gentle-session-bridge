@@ -75,6 +75,8 @@ impl Bridge {
     }
     fn command(&self, operation: &str, id: Option<&str>) -> Command {
         let mut command = Command::new(&self.node);
+        #[cfg(windows)]
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
         command.arg("--experimental-strip-types").arg(&self.cli);
         if let Some(remote) = &self.remote {
             command.args(["remote", &remote.host, &remote.cli]);
