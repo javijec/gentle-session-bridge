@@ -5,7 +5,7 @@ import { isRequestId } from "./protocol.ts";
 import { SessionRegistry } from "./registry.ts";
 import { IpcClient } from "./ipc-client.ts";
 import { SshBridge } from "./ssh.ts";
-import { relay } from "./relay.ts";
+import { relay, relayTransport } from "./relay.ts";
 import { localDiagnostics } from "./diagnostics.ts";
 import { watchSession, type Connector } from "./watch.ts";
 
@@ -37,7 +37,11 @@ async function main(): Promise<void> {
     console.log(JSON.stringify(localDiagnostics(), null, 2));
     return;
   }
-  if (command === "relay" && !ssh && instanceId && extra.length === 0) { await relay(instanceId); return; }
+  if (command === "relay" && instanceId && extra.length === 0) {
+    if (ssh) await relayTransport(ssh.openRelay(instanceId));
+    else await relay(instanceId);
+    return;
+  }
   const list = () => ssh ? ssh.list() : Promise.resolve(new SessionRegistry().list());
   const connect: Connector = id => ssh ? ssh.connect(id) : IpcClient.connect(id);
   if (command === "list" && !instanceId && extra.length === 0) {

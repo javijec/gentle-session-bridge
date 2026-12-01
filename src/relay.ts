@@ -1,4 +1,4 @@
-import type { Readable, Writable } from "node:stream";
+import type { Duplex, Readable, Writable } from "node:stream";
 import { SessionRegistry } from "./registry.ts";
 import { openLocalTransport } from "./local-transport.ts";
 
@@ -7,13 +7,16 @@ export async function relay(instanceId: string, input: Readable = process.stdin,
   const record = new SessionRegistry().list().find(entry => entry.instanceId === instanceId && entry.transport !== undefined);
   if (!record) throw new Error("No active session with that instance ID");
   if (record.processState === "suspended") throw new Error("Session is suspended");
-  const socket = await openLocalTransport(instanceId);
+  await relayTransport(await openLocalTransport(instanceId), input, output);
+}
+
+/** Forward raw bytes without performing a protocol handshake. */
+export async function relayTransport(socket: Duplex, input: Readable = process.stdin, output: Writable = process.stdout): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     let settled = false;
     const finish = (error?: Error): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
       input.unpipe(socket);
       input.pause();
       socket.unpipe(output);
@@ -25,14 +28,12 @@ export async function relay(instanceId: string, input: Readable = process.stdin,
       else output.write("", (err) => err ? reject(err) : resolve());
     };
     const failed = (error: Error): void => finish(error);
-    const timer = setTimeout(() => finish(new Error("Local relay connect timed out")), 5000);
     socket.on("error", failed);
     input.on("error", failed);
     output.on("error", failed);
-    clearTimeout(timer);
     socket.pipe(output, { end: false });
     input.pipe(socket);
-    socket.once("close", (hadError) => finish(hadError ? new Error("Unix relay failed") : undefined));
+    socket.once("close", (hadError) => finish(hadError ? new Error("Bridge relay failed") : undefined));
     // EOF from SSH stdin closes the Unix connection, not the agent.
     input.once("end", () => socket.end());
   });

@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SshBridge, sshArgs, shellQuote } from "../src/ssh.ts";
+import { IpcClient } from "../src/ipc-client.ts";
+import { relayTransport } from "../src/relay.ts";
+import { PassThrough } from "node:stream";
 import { SessionRegistry } from "../src/registry.ts";
 import { createSessionLifecycle } from "../src/session.ts";
 import { IpcServer } from "../src/ipc-server.ts";
@@ -42,7 +45,7 @@ test("real stdio relay carries discovery, history, control, events and replay ov
   const bridge = new SshBridge({ host: "fixture", remoteCli: cli, remoteNode: process.execPath },
     args => spawn("sh", ["-c", args.at(-1)!], { env: { ...process.env, XDG_STATE_HOME: root }, stdio: ["pipe", "pipe", "pipe"] }));
   assert.equal((await bridge.list())[0]?.instanceId, life.instanceId);
-  const a = await bridge.connect(life.instanceId);
+  const a = await IpcClient.fromTransport(life.instanceId, bridge.openRelay(life.instanceId));
   t.after(() => a.close());
   const snapshot = await a.history();
   const events: BridgeEvent[] = [];
@@ -167,4 +170,23 @@ test("portable SSH client validates POSIX discovery and UTF-8 prompt frames thro
   assert.deepEqual(snapshot.rows[0], { kind: "message", id: "row", phase: "complete", message: { role: "user", content: text } });
   assert.equal((await client.abort("abort-test")).code, "abort_requested");
   client.close();
+});
+
+test("raw relay forwards binary frames in both directions without negotiating", { timeout: 5000 }, async () => {
+  const { Duplex } = await import("node:stream");
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const requests = new PassThrough();
+  const responses = new PassThrough();
+  const socket = Duplex.from({ readable: responses, writable: requests });
+  const running = relayTransport(socket, input, output);
+  const first = new Promise<Buffer>(resolve => requests.once("data", resolve));
+  input.write(Buffer.from([0, 1, 10, 255]));
+  assert.deepEqual(await first, Buffer.from([0, 1, 10, 255]));
+  const second = new Promise<Buffer>(resolve => output.once("data", resolve));
+  responses.write(Buffer.from([255, 10, 0]));
+  assert.deepEqual(await second, Buffer.from([255, 10, 0]));
+  socket.destroy();
+  await running;
+  input.destroy(); output.destroy(); requests.destroy(); responses.destroy();
 });

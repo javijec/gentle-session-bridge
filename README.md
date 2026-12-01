@@ -2,13 +2,13 @@
 
 An independent Pi extension for attaching multiple clients to the same running agent session, locally or over SSH. Designed for Pi and Gentle Shell, without Pi RPC mode, Desktop Feed, Herdr Core, or a standalone daemon.
 
-## Status: stage 6 — SSH transport
+## Status: stage 7 — Rust client
 
 The extension publishes minimal session metadata and opens a private Unix socket per UI-enabled session. Multiple clients can negotiate protocol v1 and ping the same runtime. Stages 1–5 were validated locally on Linux by the maintainer. External prompts and abort use the original host API, with explicit per-runtime opt-in. Stage 6 implements SSH discovery and stdio relay; Windows-to-Linux remote access was reported working; real remote prompts and network interruption checks remain pending.
 
 ## Development
 
-Use Node.js 24+ and npm. Development checks run locally; GitHub Actions CI is disabled. Linux is the validated extension host. Windows and macOS host adapters and SSH clients are experimental pending platform-specific validation. Windows uses an authenticated Named Pipe; macOS uses a private Unix socket.
+Use Node.js 24+ and npm. Development checks run locally; GitHub Actions CI is disabled. Linux and Windows local host operation have been reported working. Windows-to-Linux SSH discovery works; real remote prompts, reverse SSH and reconnection remain pending. macOS is implemented but untested. Windows uses an authenticated Named Pipe; macOS uses a private Unix socket.
 
 ```sh
 npm run validate -- --install # first run or after dependency changes
@@ -28,5 +28,7 @@ Run `npm run --silent bridge -- history INSTANCE_ID` for a snapshot or `npm run 
 To allow external prompts, type `/gentle-session-bridge enable` in the TUI. Then use `npm run --silent bridge -- chat INSTANCE_ID` or `send INSTANCE_ID "prompt"`. See [control](docs/CONTROL.md).
 
 Remote access: `npm run --silent bridge -- remote HOST /absolute/remote/path/src/cli.ts list`. Use the same prefix for history, watch, send, abort and chat. See [SSH](docs/SSH.md). To validate remote prompts from any client platform, use `npm run validate -- --ssh HOST REMOTE_CLI --live INSTANCE_ID --prompt` with a disposable, opted-in TUI.
+
+The independent Rust client is in `rust-client/`; see [Rust client](docs/RUST_CLIENT.md) for build, smoke tests and integration boundaries.
 
 See [architecture](docs/ARCHITECTURE.md), [protocol](docs/PROTOCOL.md) and [roadmap](docs/ROADMAP.md).

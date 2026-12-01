@@ -87,7 +87,8 @@ export class SshBridge {
     return result;
   }
 
-  async connect(id: string): Promise<IpcClient> {
+  /** Raw relay for external protocol clients; caller owns the stream. */
+  openRelay(id: string): Duplex {
     const child = this.spawnSsh(sshArgs(this.target, "relay", id));
     child.stderr.resume();
     const stream = Duplex.from({ readable: child.stdout, writable: child.stdin });
@@ -96,6 +97,10 @@ export class SshBridge {
       if (!stream.destroyed) stream.destroy(new Error(`SSH relay closed (${signal ?? code})`));
     });
     stream.once("close", () => { if (child.exitCode === null && child.signalCode === null) child.kill(); });
-    return IpcClient.fromTransport(id, stream, this.timeout);
+    return stream;
+  }
+
+  async connect(id: string): Promise<IpcClient> {
+    return IpcClient.fromTransport(id, this.openRelay(id), this.timeout);
   }
 }
