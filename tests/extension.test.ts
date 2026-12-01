@@ -89,6 +89,32 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
 
   const initial = await client.history();
   assert.equal(initial.rows.length, 0);
+
+  // Start an independent read-only desktop stream while control is disabled.
+  const watcher = spawn(process.execPath,
+    ["--experimental-strip-types", cli, "desktop-watch", first.instanceId],
+    { env, stdio: ["pipe", "pipe", "inherit"] });
+  const watchLines = createInterface({ input: watcher.stdout });
+  const iterator = watchLines[Symbol.asyncIterator]();
+  const watchExited = once(watcher, "exit");
+  t.after(() => { watchLines.close(); if (watcher.exitCode === null) watcher.kill(); });
+  const nextFrame = async (): Promise<Record<string, unknown>> => {
+    const result = await Promise.race([
+      iterator.next(),
+      new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error("Desktop watch frame timed out")), 10000).unref();
+      }),
+    ]);
+    assert.equal(result.done, false);
+    const frame = JSON.parse(result.value) as Record<string, unknown>;
+    assert.equal(frame.version, 1);
+    assert.equal(frame.instanceId, first.instanceId);
+    return frame;
+  };
+  assert.deepEqual(await nextFrame(), { type: "snapshot_begin", seq: initial.seq, status: "idle", count: 0, version: 1, instanceId: first.instanceId });
+  assert.equal((await nextFrame()).type, "snapshot_end");
+  assert.deepEqual(prompts, []);
+
   const received: string[] = [];
   assert.equal((await client.sendPrompt("from cli", "before-enable")).code, "disabled");
   await command("enable", ctx);
@@ -111,6 +137,34 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   await client.ping();
   assert.deepEqual(received, ["agent.start", "message.start", "message.end", "history.reset", "agent.end"]);
   assert.equal(registry.list()[0]?.status, "idle");
+
+  // The desktop must see the events in order, then a fresh snapshot when
+  // the selected history changes. The other IPC client remains connected.
+  const kinds: unknown[] = [];
+  let sawReset = false;
+  let resynced = false;
+  for (let i = 0; i < 16; i++) {
+    const frame = await nextFrame();
+    if (frame.type === "event") {
+      kinds.push(frame.kind);
+      if (frame.kind === "history.reset") sawReset = true;
+    }
+    if (sawReset && frame.type === "snapshot_end") { resynced = true; break; }
+  }
+  assert.deepEqual(kinds.slice(0, 4), ["agent.start", "message.start", "message.end", "history.reset"]);
+  assert.ok(resynced);
+  watcher.stdin.end();
+  const [watchExitCode] = await Promise.race([
+    watchExited,
+    new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error("Desktop watch detach timed out")), 10000).unref();
+    }),
+  ]);
+  assert.equal(watchExitCode, 0);
+  assert.ok(await client.ping());
+  assert.equal(registry.list()[0]?.instanceId, first.instanceId);
+  assert.deepEqual(prompts, ["from cli"]);
+
   await command("", ctx);
   await emit("session_shutdown");
   assert.deepEqual(registry.list(), []);
