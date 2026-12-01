@@ -1,8 +1,8 @@
 # Roadmap
 
 1. Extension packaging, lifecycle and tests — validated locally on Linux by the maintainer.
-2. Runtime discovery and stale-record cleanup — implemented; local validation pending.
-3. Authenticated local IPC on Windows, Linux and macOS.
+2. Runtime discovery and stale-record cleanup — validated locally on Linux by the maintainer.
+3. Same-user local IPC — Linux implemented; local validation pending. Windows and macOS deferred.
 4. Authoritative history and streaming.
 5. Prompt admission, abort, multiple clients and TUI synchronization.
 6. CLI and SSH transport with reconnect.

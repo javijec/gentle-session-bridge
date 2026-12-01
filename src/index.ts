@@ -2,15 +2,14 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import { createSessionLifecycle, type SessionLifecycle } from "./session.ts";
 import { SessionRegistry, type SessionStatus } from "./registry.ts";
+import { IpcServer } from "./ipc-server.ts";
 
-export default function gentleSessionBridge(pi: ExtensionAPI): void {
-  registerBridge(pi);
-}
+export default function gentleSessionBridge(pi: ExtensionAPI): void { registerBridge(pi); }
 
-/** Injectable registry factory keeps host tests isolated from the real user registry. */
 export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new SessionRegistry()): void {
   let lifecycle: SessionLifecycle | undefined;
   let registry: SessionRegistry | undefined;
+  let server: IpcServer | undefined;
   let status: SessionStatus = "idle";
   let published = false;
   let failure: string | undefined;
@@ -22,54 +21,65 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
   }
 
   function publish(ctx: ExtensionContext, model = ctx.model): void {
-    if (!lifecycle || !registry) return;
+    if (!lifecycle || !registry || !server) return;
     try {
       registry.publish(lifecycle, {
         sessionId: ctx.sessionManager.getSessionId(),
         cwd: ctx.cwd,
         model: model ? `${model.provider}/${model.id}` : null,
         status,
+        transport: "unix",
       });
       published = true;
       failure = undefined;
-    } catch (error) {
-      published = false;
-      report(error, ctx);
-    }
+    } catch (error) { published = false; report(error, ctx); }
   }
 
-  function stop(ctx: ExtensionContext): void {
-    try { if (lifecycle && registry) registry.remove(lifecycle.instanceId); }
+  async function stop(ctx: ExtensionContext): Promise<void> {
+    const oldServer = server;
+    const oldRegistry = registry;
+    const oldLife = lifecycle;
+    server = undefined;
+    lifecycle = undefined;
+    registry = undefined;
+    published = false;
+    try { if (oldServer) await oldServer.close(); }
     catch (error) { report(error, ctx); }
-    finally { lifecycle = undefined; registry = undefined; published = false; }
+    try { if (oldLife && oldRegistry) oldRegistry.remove(oldLife.instanceId); }
+    catch (error) { report(error, ctx); }
   }
 
-  pi.on("session_start", (_event, ctx) => {
-    stop(ctx);
+  // Pi awaits lifecycle handlers. Serialize start/shutdown defensively as well.
+  let transition = Promise.resolve();
+  function lifecycleTask(task: () => Promise<void>): Promise<void> {
+    transition = transition.then(task, task);
+    return transition;
+  }
+
+  pi.on("session_start", (_event, ctx) => lifecycleTask(async () => {
+    await stop(ctx);
     if (!ctx.hasUI) return;
     try {
       registry = makeRegistry();
-      registry.list(); // Reap records left by crashed instances.
+      registry.list();
       lifecycle = createSessionLifecycle();
       status = "idle";
+      server = await IpcServer.start(lifecycle.instanceId, (error) => report(error, ctx));
       publish(ctx);
-    } catch (error) { report(error, ctx); }
-  });
-
-  pi.on("session_shutdown", (_event, ctx) => stop(ctx));
+      if (!published) await stop(ctx);
+    } catch (error) { report(error, ctx); await stop(ctx); }
+  }));
+  pi.on("session_shutdown", (_event, ctx) => lifecycleTask(() => stop(ctx)));
   pi.on("agent_start", (_event, ctx) => { status = "working"; publish(ctx); });
   pi.on("agent_end", (_event, ctx) => { status = "idle"; publish(ctx); });
   pi.on("model_select", (event, ctx) => publish(ctx, event.model));
 
   pi.registerCommand("gentle-session-bridge", {
-    description: "Show Gentle Session Bridge discovery status",
+    description: "Show Gentle Session Bridge discovery and IPC status",
     handler: async (_args, ctx) => {
       if (!ctx.hasUI) return;
-      const state = published ? "active; discovery enabled" : "inactive; discovery unavailable";
-      ctx.ui.notify(
-        `Gentle Session Bridge: ${state}; protocol v${PROTOCOL_VERSION}; transport disabled`,
-        "info",
-      );
+      const state = published && server ? "active; discovery enabled; transport unix" : "inactive; discovery unavailable; transport disabled";
+      ctx.ui.notify(`Gentle Session Bridge: ${state}; protocol v${PROTOCOL_VERSION}`, "info");
     },
   });
 }

@@ -2,10 +2,10 @@
 
 The existing Pi runtime owns all agent state and executes all actions. The extension is loaded in that runtime, not a second process. Clients attach to the runtime; closing a client never stops the agent.
 
-Planned local transport: per-user Unix-domain socket or Windows named pipe with explicit same-user access checks. Remote transport: an SSH command running a small stdio-to-IPC client under the authenticated OS account. No TCP listener or public endpoint by default. SSH host identity must be verified.
+Local transport: per-session Linux Unix-domain socket protected by same-user filesystem permissions. Windows named pipes and macOS support are deferred. Remote transport: an SSH command running a small stdio-to-IPC client under the authenticated OS account. No TCP listener or public endpoint by default. SSH host identity must be verified.
 
 Discovery is separate from conversation history. A per-user registry may hold only minimal connection metadata, never prompts or credentials. Each running instance has a distinct identity, separate from Pi's persisted session ID. Stale entries, session switches and shutdown must be handled.
 
 The runtime owns authoritative history and event order. Clients render confirmed events, not speculative independent histories. Snapshots and sequence numbers are needed for attach/reconnect. Prompt admission must respect the host's busy state and existing permission hooks. Do not bypass trust prompts or model/tool approvals. Multiple clients should not race to resolve the same interactive request.
 
-Stage 2 adds a Linux-only per-user metadata registry and a read-only discovery CLI. See [discovery](DISCOVERY.md). No IPC listener or external control exists.
+Stage 3 adds a private Unix listener per session, concurrent clients and a versioned handshake/ping protocol. See [discovery](DISCOVERY.md) and [IPC](IPC.md). No external agent control exists yet.

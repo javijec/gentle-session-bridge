@@ -6,8 +6,9 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerBridge } from "../src/index.ts";
 import { SessionRegistry } from "../src/registry.ts";
+import { IpcClient } from "../src/ipc-client.ts";
 
-test("publishes lifecycle, model and agent status without transport", { skip: process.platform !== "linux" }, async (t) => {
+test("publishes lifecycle, model and agent status with Unix transport", { skip: process.platform !== "linux" }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), "gsb-extension-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const registry = new SessionRegistry(join(root, "sessions"));
@@ -18,7 +19,7 @@ test("publishes lifecycle, model and agent status without transport", { skip: pr
     sessionManager: { getSessionId: () => sessionId },
     ui: { notify: (message: string) => { notices.push(message); } },
   };
-  type Handler = (event: unknown, context: typeof ctx) => void;
+  type Handler = (event: unknown, context: typeof ctx) => void | Promise<void>;
   type Command = (args: string, context: typeof ctx) => Promise<void>;
   const events = new Map<string, Handler>();
   const commands = new Map<string, Command>();
@@ -30,31 +31,37 @@ test("publishes lifecycle, model and agent status without transport", { skip: pr
   assert.deepEqual([...events.keys()], ["session_start", "session_shutdown", "agent_start", "agent_end", "model_select"]);
   const command = commands.get("gentle-session-bridge");
   assert.ok(command);
-  const emit = (name: string, event: unknown = {}) => { const handler = events.get(name); assert.ok(handler); handler(event, ctx); };
-  emit("session_start");
+  const emit = async (name: string, event: unknown = {}) => { const handler = events.get(name); assert.ok(handler); await handler(event, ctx); };
+  t.after(() => emit("session_shutdown"));
+  await emit("session_start");
   const first = registry.list()[0];
   assert.ok(first);
   assert.equal(first.sessionId, "first");
   assert.equal(first.status, "idle");
-  emit("agent_start");
+  assert.equal(first.transport, "unix");
+  const client = await IpcClient.connect(first.instanceId);
+  t.after(() => client.close());
+  assert.ok(await client.ping());
+  await emit("agent_start");
   assert.equal(registry.list()[0]?.status, "working");
-  emit("model_select", { model: { provider: "new", id: "model" } });
+  await emit("model_select", { model: { provider: "new", id: "model" } });
   assert.equal(registry.list()[0]?.model, "new/model");
   ctx.model = { provider: "new", id: "model" };
-  emit("agent_end");
+  await emit("agent_end");
   assert.equal(registry.list()[0]?.status, "idle");
   await command("", ctx);
-  emit("session_shutdown");
+  await emit("session_shutdown");
   assert.deepEqual(registry.list(), []);
+  await assert.rejects(IpcClient.connect(first.instanceId));
   sessionId = "second";
-  emit("session_start");
+  await emit("session_start");
   assert.equal(registry.list()[0]?.sessionId, "second");
   assert.notEqual(registry.list()[0]?.instanceId, first.instanceId);
-  emit("session_shutdown");
+  await emit("session_shutdown");
   await command("", ctx);
   await command("", { ...ctx, hasUI: false });
   assert.deepEqual(notices, [
-    "Gentle Session Bridge: active; discovery enabled; protocol v1; transport disabled",
-    "Gentle Session Bridge: inactive; discovery unavailable; protocol v1; transport disabled",
+    "Gentle Session Bridge: active; discovery enabled; transport unix; protocol v1",
+    "Gentle Session Bridge: inactive; discovery unavailable; transport disabled; protocol v1",
   ]);
 });

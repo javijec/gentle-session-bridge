@@ -18,4 +18,4 @@ node --experimental-strip-types src/cli.ts list
 
 Returns a JSON array (empty when no sessions are registered). For smoke testing, start two independent Gentle Shell TUIs using `gentle-shell -e /absolute/path/to/src/index.ts`. Verify different instance IDs and PIDs, model/status updates, normal exit cleanup and forced-exit cleanup. Resume or start a new conversation and verify the old runtime record is replaced. Use a disposable session for forced-exit testing.
 
-The extension opens no listener. Attach, history, prompts and SSH are future stages.
+Stage 3 adds optional transport: unix to records after binding the listener. See [IPC](IPC.md). History, prompts and SSH are future stages.

@@ -24,8 +24,9 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/protocol.test.ts tests/session.test.ts tests/extension.test.ts tests/registry.test.ts",
-    "sessions": "node --experimental-strip-types src/cli.ts list"
+    "test": "node --experimental-strip-types --test tests/protocol.test.ts tests/session.test.ts tests/extension.test.ts tests/registry.test.ts tests/ipc.test.ts",
+    "sessions": "node --experimental-strip-types src/cli.ts list",
+    "bridge": "node --experimental-strip-types src/cli.ts"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"

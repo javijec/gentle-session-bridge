@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import type { SessionLifecycle } from "./session.ts";
+import { removeStaleSocket } from "./socket-path.ts";
 
 const INSTANCE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_RECORD_BYTES = 64 * 1024;
@@ -18,8 +19,9 @@ export interface SessionRecord extends SessionLifecycle {
   model: string | null;
   status: SessionStatus;
   updatedAt: string;
+  transport?: "unix";
 }
-export type SessionMetadata = Pick<SessionRecord, "sessionId" | "cwd" | "model" | "status">;
+export type SessionMetadata = Pick<SessionRecord, "sessionId" | "cwd" | "model" | "status" | "transport">;
 
 function missing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException)?.code === "ENOENT" ||
@@ -63,7 +65,7 @@ function isRecord(value: unknown, instanceId: string): value is SessionRecord {
     typeof r.sessionId === "string" && r.sessionId.length > 0 &&
     typeof r.cwd === "string" && isAbsolute(r.cwd) &&
     (r.model === null || typeof r.model === "string") &&
-    (r.status === "idle" || r.status === "working") && date(r.startedAt) && date(r.updatedAt);
+    (r.status === "idle" || r.status === "working") && (r.transport === undefined || r.transport === "unix") && date(r.startedAt) && date(r.updatedAt);
 }
 
 export class SessionRegistry {
@@ -128,8 +130,8 @@ export class SessionRegistry {
       const value: unknown = JSON.parse(readFileSync(fd, "utf8"));
       if (!isRecord(value, instanceId)) return null;
       // Return only known fields, not arbitrary data from disk.
-      const { schemaVersion, protocolVersion, instanceId: id, pid, processIdentity, sessionId, cwd, model, status, startedAt, updatedAt } = value;
-      return { schemaVersion, protocolVersion, instanceId: id, pid, processIdentity, sessionId, cwd, model, status, startedAt, updatedAt };
+      const { schemaVersion, protocolVersion, instanceId: id, pid, processIdentity, sessionId, cwd, model, status, startedAt, updatedAt, transport } = value;
+      return { schemaVersion, protocolVersion, instanceId: id, pid, processIdentity, sessionId, cwd, model, status, startedAt, updatedAt, ...(transport ? { transport } : {}) };
     } catch {
       // Invalid, unreadable or concurrently removed records are not discoverable.
       return null;
@@ -151,6 +153,9 @@ export class SessionRegistry {
       try { actual = readProcessIdentity(record.pid); }
       catch { continue; } // Cannot prove death: do not delete.
       if (actual !== record.processIdentity) {
+        if (record.transport === "unix") {
+          try { removeStaleSocket(id); } catch { /* Unsafe or inaccessible endpoint: never unlink it. */ }
+        }
         this.remove(id);
         continue;
       }

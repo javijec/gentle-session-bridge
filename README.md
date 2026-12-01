@@ -2,9 +2,9 @@
 
 An independent Pi extension for attaching multiple clients to the same running agent session, locally or over SSH. Designed for Pi and Gentle Shell, without Pi RPC mode, Desktop Feed, Herdr Core, or a standalone daemon.
 
-## Status: stage 2 — local discovery
+## Status: stage 3 — local Unix IPC
 
-The extension publishes minimal session metadata to a private Linux registry and provides a JSON discovery command. No IPC listener, remote access or conversation replication is enabled yet. Stage 1 was validated by the maintainer on Linux; stage 2 awaits local validation.
+The extension publishes minimal session metadata and opens a private Unix socket per UI-enabled session. Multiple clients can negotiate protocol v1 and ping the same runtime. Stages 1–2 were validated locally on Linux by the maintainer; stage 3 awaits validation. No remote access, history or prompt actions yet.
 
 ## Development
 
@@ -20,5 +20,7 @@ npm pack --dry-run
 From a local checkout, run `pi -e ./src/index.ts` or `gentle-shell -e ./src/index.ts`. For package installation, use `pi install ./` or `gentle-shell install ./` from the checkout, then start a fresh session. Run `/gentle-session-bridge` to check that the extension loaded. These are intended smoke-test commands, not a verified host integration.
 
 To list sessions from another terminal, run `npm run --silent sessions`. See [discovery](docs/DISCOVERY.md) for the registry schema and smoke tests.
+
+To test the connection, run `npm run --silent bridge -- ping INSTANCE_ID` or `npm run --silent bridge -- connect INSTANCE_ID`. See [IPC](docs/IPC.md).
 
 See [architecture](docs/ARCHITECTURE.md), [protocol](docs/PROTOCOL.md) and [roadmap](docs/ROADMAP.md).
