@@ -35,7 +35,7 @@ cargo test --manifest-path rust-client/Cargo.toml --all-targets
 cargo clippy --manifest-path rust-client/Cargo.toml --all-targets -- -D warnings
 ```
 The first Cargo run resolves dependencies and creates rust-client/Cargo.lock. It should be
-committed after local validation, before GPUI integration. CI remains disabled.
+committed after local validation, before GPUI integration. CI remains disabled. The integration fixtures require Node and exercise subprocess discovery, cursor-based reconnection, branch reset, and lost control receipts without a real model. Helper stderr is not exposed by the Rust API; run the matching Node CLI command directly for transport diagnostics.
 
 Start a disposable TUI with the extension. In a separate shell:
 ```sh

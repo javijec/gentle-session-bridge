@@ -69,7 +69,7 @@ impl Wire {
                 return Err(Error::Protocol("oversized frame"));
             }
             self.pending.extend_from_slice(&chunk[..length]);
-            self.reader.consume(length + usize::from(newline.is_some()));
+            self.reader.consume(length + if newline.is_some() { 1 } else { 0 });
             if newline.is_some() {
                 let frame = std::mem::take(&mut self.pending);
                 let value: Value = serde_json::from_slice(&frame)?;

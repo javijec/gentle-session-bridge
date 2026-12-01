@@ -39,8 +39,8 @@ impl Watcher {
         Ok(Some(snapshot))
     }
     async fn next_inner(&mut self) -> Result<Update> {
-        if self.stream.is_none() {
-            if let Some(snapshot) = self.attach().await? { return Ok(Update::Snapshot(snapshot)); }
+        if self.stream.is_none() && let Some(snapshot) = self.attach().await? {
+            return Ok(Update::Snapshot(snapshot));
         }
         let event = self.stream.as_mut().ok_or(Error::Closed)?.next_event().await?;
         if event.kind == "history.reset" {
