@@ -7,11 +7,17 @@ import { isObject } from "../src/protocol.ts";
 import type { Connector } from "../src/watch.ts";
 import type { BridgeEvent, HistoryRow } from "../src/transcript.ts";
 
-function matchesPrompt(row: HistoryRow, text: string): boolean {
-  if (row.kind !== "message" || !isObject(row.message) || row.message.role !== "user") return false;
+function messageTexts(row: HistoryRow, role: "user" | "assistant"): string[] {
+  if (row.kind !== "message" || row.phase !== "complete" || !isObject(row.message) || row.message.role !== role) return [];
   const content = row.message.content;
-  if (typeof content === "string") return content === text;
-  return Array.isArray(content) && content.some((part) => isObject(part) && part.type === "text" && part.text === text);
+  if (typeof content === "string") return [content];
+  return Array.isArray(content) ? content.flatMap(part => isObject(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : []) : [];
+}
+function matchesPrompt(row: HistoryRow, text: string): boolean {
+  return messageTexts(row, "user").some(part => part === text);
+}
+function matchesReply(row: HistoryRow, token: string): boolean {
+  return messageTexts(row, "assistant").join("").includes(token);
 }
 
 /** Select only non-suspended Unix runtimes; do not guess among several. */
@@ -78,7 +84,8 @@ export async function liveSmoke(instanceId: string | undefined, prompt: boolean,
     if (prompt) {
       // Unique, harmless prompt: no tools, no files, no destructive commands.
       const requestId = randomUUID();
-      const text = `Reply with exactly BRIDGE-SMOKE-${requestId} and do not use tools.`;
+      const token = `BRIDGE-SMOKE-${requestId}`;
+      const text = `UTF-8 check: áéíóú ñ — 日本語 🚀. Reply with exactly ${token} and do not use tools.`;
       console.log(`Submitting one real model prompt (request ${requestId})`);
       const receipt = await a.sendPrompt(text, requestId);
       assert.equal(receipt.code, "dispatched", "Enable control in the TUI and ensure the session is idle");
@@ -100,7 +107,11 @@ export async function liveSmoke(instanceId: string | undefined, prompt: boolean,
       assert.ok(eventsA.some(e => e.kind === "message.end" && isObject(e.data) && e.data.kind === "message" && matchesPrompt(e.data as unknown as HistoryRow, text)), "No authoritative user message event");
       const c = await connect();
       const final = await c.history();
-      assert.equal(final.rows.filter(row => matchesPrompt(row, text)).length, 1, "Test prompt was missing or duplicated in authoritative history");
+      assert.equal(final.rows.filter(row => matchesPrompt(row, text)).length, 1, "Test prompt was missing, corrupted or duplicated in authoritative history");
+      const promptIndex = final.rows.findIndex(row => matchesPrompt(row, text));
+      assert.ok(final.rows.slice(promptIndex + 1).some(row => matchesReply(row, token)), "No completed assistant reply with the expected test token; inspect the TUI/model");
+      assert.ok(turn(eventsA).some(e => e.kind === "message.end" && isObject(e.data) && e.data.kind === "message" && matchesReply(e.data as unknown as HistoryRow, token)), "No completed assistant reply in live events");
+      console.log("PASS: exact Unicode prompt preserved and expected assistant reply received");
       assert.equal(final.status, "idle");
       const last = turn(eventsA).at(-1)?.seq;
       assert.ok(last !== undefined);
@@ -111,7 +122,7 @@ export async function liveSmoke(instanceId: string | undefined, prompt: boolean,
       assert.ok(await c.subscribe(last - 1, collect(replay)), "Recent event not replayable");
       await c.ping();
       assert.deepEqual(replay.slice(0, 1), suffix);
-      console.log("PASS: matching live events, exactly one persisted prompt, reconnect replay");
+      console.log("PASS: matching live events, exactly one prompt in authoritative history, reconnect replay");
       console.log("Check the original TUI visually: the test prompt should appear once.");
     }
     a.close();

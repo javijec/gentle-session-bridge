@@ -1,6 +1,6 @@
-# Local Linux validation
+# Local and remote validation
 
-CI is intentionally disabled. Use Node.js 24+ and npm. Run from the checkout:
+CI is intentionally disabled. Use Node.js 24+ and npm on Linux, Windows or macOS. Linux-only host tests are explicitly skipped on Windows and macOS; portable client and protocol tests still run. Local --live requires Linux; Windows/macOS must use --ssh for live testing. Run from the checkout:
 
 ```sh
 npm run validate -- --install  # first use or dependency changes
@@ -28,10 +28,10 @@ To additionally test a real prompt, explicitly enable control in the disposable 
 ```sh
 npm run validate -- --live INSTANCE_ID --prompt
 ```
-This sends one unique simple prompt to the selected agent, retries with the same ID (not a second model request), checks conflict rejection, compares live events and verifies exactly one matching user message in history and replay on reconnect. This consumes model usage and changes the conversation; use a disposable session. The script waits up to 120 seconds for completion, never automatically resends on failure and never aborts or kills the real TUI. Disable external control in the TUI afterward if no longer needed.
+This sends one unique Unicode prompt to the selected agent, retries with the same ID (not a second model request), checks conflict rejection, compares live events and verifies the exact Unicode user message appears once in authoritative history, checks the expected assistant reply in events and history, and verifies replay on reconnect. This consumes model usage and changes the conversation; use a disposable session. The script waits up to 120 seconds for completion, never automatically resends on failure and never aborts or kills the real TUI. Disable external control in the TUI afterward if no longer needed.
 
 Real TUI rendering, local TUI-to-client input, approval/modals, real busy/abort behavior and custom Gentle Shell hooks still need manual verification; mocked checks are not proof of those host behaviors. See CONTROL.md and TRANSCRIPT.md. Keep adding automated regression coverage to tests/*.test.ts in later stages. The runner does not install unless requested, update dependencies automatically, push changes, or enable CI.
 
 ## SSH smoke test
 
-Run `npm run validate -- --ssh HOST /absolute/remote/path/src/cli.ts --live` to run the cumulative tests plus real remote discovery, history and concurrent connections. For a disposable opted-in remote TUI, add an explicit ID after --live and --prompt. SSH tests in the default suite exercise a real stdio child relay and reconnect using a local transport substitute, not an actual SSH network connection. See [SSH](SSH.md).
+From Linux, Windows PowerShell or macOS Terminal, run `npm run validate -- --ssh HOST /absolute/remote/path/src/cli.ts --live` to run the cumulative tests plus real remote discovery, history and concurrent connections. For a disposable opted-in remote TUI, add an explicit ID after --live and --prompt. SSH tests in the default suite exercise a real stdio child relay and reconnect using a local transport substitute, not an actual SSH network connection. See [SSH](SSH.md).

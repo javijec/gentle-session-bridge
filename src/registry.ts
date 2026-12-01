@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, posix } from "node:path";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 import type { SessionLifecycle } from "./session.ts";
 import { removeStaleSocket } from "./socket-path.ts";
@@ -70,7 +70,7 @@ function isRecord(value: unknown, instanceId: string): value is SessionRecord {
     r.instanceId === instanceId && typeof r.pid === "number" && Number.isSafeInteger(r.pid) && r.pid > 0 &&
     typeof r.processIdentity === "string" && /^[0-9a-f-]{36}:\d+$/i.test(r.processIdentity) &&
     typeof r.sessionId === "string" && r.sessionId.length > 0 &&
-    typeof r.cwd === "string" && isAbsolute(r.cwd) &&
+    typeof r.cwd === "string" && posix.isAbsolute(r.cwd) &&
     (r.model === null || typeof r.model === "string") &&
     (r.status === "idle" || r.status === "working") && (r.transport === undefined || r.transport === "unix") && date(r.startedAt) && date(r.updatedAt);
 }

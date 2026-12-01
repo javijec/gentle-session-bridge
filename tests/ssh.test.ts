@@ -111,3 +111,60 @@ test("watch reports initial failure locally and caps consecutive reconnect attem
   await assert.rejects(watchSession(connect, "id", undefined, sink, { retries: 2, delayMs: 1 }), /connection refused/);
   assert.equal(attempts, 3);
 });
+
+test("portable SSH client validates POSIX discovery and UTF-8 prompt frames through child stdio", { timeout: 10000 }, async t => {
+  const life = createSessionLifecycle();
+  const record = { ...life, schemaVersion: 1, protocolVersion: 1, pid: 42,
+    processIdentity: "00000000-0000-4000-8000-000000000000:1", sessionId: "portable-fixture",
+    cwd: "/home/remote/project", model: null, status: "idle", updatedAt: life.startedAt,
+    transport: "unix", processState: "running" };
+  const text = "Hola desde el cliente: áéíóú ñ — 日本語 🚀; 'quotes'";
+  const fixture = `
+    import { createInterface } from "node:readline";
+    import { SessionControl } from ${JSON.stringify(new URL("../src/control.ts", import.meta.url).href)};
+    const instanceId = process.argv[1];
+    let idle = true;
+    const rows = [];
+    const control = new SessionControl({
+      isIdle: () => idle,
+      hasPendingMessages: () => false,
+      sendPrompt: text => { rows.push({ kind: "message", id: "row", phase: "complete", message: { role: "user", content: text } }); idle = false; },
+      abort: () => { idle = true; }
+    });
+    control.setEnabled(true);
+    const send = value => process.stdout.write(JSON.stringify(value) + "\\n");
+    for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+      const q = JSON.parse(line);
+      if (q.type === "hello") send({ type: "hello_ok", version: 1, instanceId });
+      else if (q.type === "ping") send({ type: "pong", id: q.id });
+      else if (q.type === "send_prompt" || q.type === "abort") send(control.handle(q));
+      else if (q.type === "snapshot") send({ type: "snapshot_ok", id: q.id, seq: 0, count: rows.length, status: idle ? "idle" : "working" });
+      else if (q.type === "history_item") send({ type: "history_item_ok", id: q.id, index: q.index, row: rows[q.index] });
+      else throw new Error("Unexpected fixture request");
+    }
+  `;
+  const children: ReturnType<typeof spawn>[] = [];
+  const bridge = new SshBridge({ host: "alias", remoteCli: "/home/remote/project/src/cli.ts" }, args => {
+    const list = args.at(-1)?.endsWith("'list'");
+    const child = spawn(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e",
+      list ? "console.log(" + JSON.stringify(JSON.stringify([record])) + ")" : fixture, life.instanceId],
+      { stdio: ["pipe", "pipe", "pipe"] });
+    children.push(child);
+    return child;
+  });
+  t.after(() => { for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill(); });
+  const listed = await bridge.list();
+  assert.equal(listed[0]?.cwd, record.cwd);
+  const client = await bridge.connect(life.instanceId);
+  t.after(() => client.close());
+  await client.ping();
+  const receipt = await client.sendPrompt(text, "unicode-test");
+  assert.equal(receipt.code, "dispatched");
+  assert.deepEqual(await client.sendPrompt(text, "unicode-test"), receipt);
+  assert.equal((await client.sendPrompt(text + " conflict", "unicode-test")).code, "id_conflict");
+  const snapshot = await client.history();
+  assert.equal(snapshot.rows.length, 1);
+  assert.deepEqual(snapshot.rows[0], { kind: "message", id: "row", phase: "complete", message: { role: "user", content: text } });
+  assert.equal((await client.abort("abort-test")).code, "abort_requested");
+  client.close();
+});

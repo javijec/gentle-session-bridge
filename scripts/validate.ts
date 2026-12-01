@@ -38,13 +38,21 @@ async function main(): Promise<void> {
   }
   if (ssh && !live) throw new Error("--ssh requires --live");
   if (prompt && (!live || !id)) throw new Error("--prompt requires --live INSTANCE_ID; no automatic selection for write tests");
-  if (process.platform !== "linux") throw new Error("Local validation currently supports Linux only");
+  const platform = process.platform;
+  if (!["linux", "win32", "darwin"].includes(platform)) throw new Error("Validation supports Linux, Windows and macOS clients");
+  if (platform !== "linux" && live && !ssh) throw new Error("A local TUI host requires Linux; use --ssh HOST REMOTE_CLI --live");
+  // npm is a .cmd shim on Windows; invoke npm's actual JS entrypoint with Node.
+  const npmCli = process.env.npm_execpath;
+  if (!npmCli && platform === "win32") throw new Error("Run through npm run validate on Windows");
   if (Number(process.versions.node.split(".")[0]) < 24) throw new Error("Node.js 24 or newer is required");
-  console.log(`Gentle Session Bridge validation | Linux | Node ${process.version}`);
+  console.log(`Gentle Session Bridge validation | ${platform} | Node ${process.version}`);
+  if (platform !== "linux") console.log("SKIP: Linux-only host integration tests; portable client tests still run");
   const passed: string[] = [];
   const run = (name: string, argv: string[]): void => {
     console.log(`\n==> ${name}`);
-    const result = spawnSync("npm", argv, { cwd: root, stdio: "inherit" });
+    const result = npmCli
+      ? spawnSync(process.execPath, [npmCli, ...argv], { cwd: root, stdio: "inherit" })
+      : spawnSync("npm", argv, { cwd: root, stdio: "inherit" });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`${name} failed (${result.signal ?? result.status ?? "unknown status"})`);
     passed.push(name);

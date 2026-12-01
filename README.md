@@ -4,11 +4,11 @@ An independent Pi extension for attaching multiple clients to the same running a
 
 ## Status: stage 6 — SSH transport
 
-The extension publishes minimal session metadata and opens a private Unix socket per UI-enabled session. Multiple clients can negotiate protocol v1 and ping the same runtime. Stages 1–5 were validated locally on Linux by the maintainer. External prompts and abort use the original host API, with explicit per-runtime opt-in. Stage 6 implements SSH discovery and stdio relay; real SSH validation is pending.
+The extension publishes minimal session metadata and opens a private Unix socket per UI-enabled session. Multiple clients can negotiate protocol v1 and ping the same runtime. Stages 1–5 were validated locally on Linux by the maintainer. External prompts and abort use the original host API, with explicit per-runtime opt-in. Stage 6 implements SSH discovery and stdio relay; Windows-to-Linux remote access was reported working; real remote prompts and network interruption checks remain pending.
 
 ## Development
 
-Use Node.js 24 and npm on Linux. All development checks currently run locally; GitHub Actions CI is disabled. Windows and macOS validation is deferred.
+Use Node.js 24+ and npm. Development checks run locally; GitHub Actions CI is disabled. Linux is the extension host. Windows and macOS can run portable client checks and SSH smoke tests (macOS untested); local hosting on those platforms is deferred.
 
 ```sh
 npm run validate -- --install # first run or after dependency changes
@@ -27,6 +27,6 @@ Run `npm run --silent bridge -- history INSTANCE_ID` for a snapshot or `npm run 
 
 To allow external prompts, type `/gentle-session-bridge enable` in the TUI. Then use `npm run --silent bridge -- chat INSTANCE_ID` or `send INSTANCE_ID "prompt"`. See [control](docs/CONTROL.md).
 
-Remote access: `npm run --silent bridge -- remote HOST /absolute/remote/path/src/cli.ts list`. Use the same prefix for history, watch, send, abort and chat. See [SSH](docs/SSH.md).
+Remote access: `npm run --silent bridge -- remote HOST /absolute/remote/path/src/cli.ts list`. Use the same prefix for history, watch, send, abort and chat. See [SSH](docs/SSH.md). To validate remote prompts from any client platform, use `npm run validate -- --ssh HOST REMOTE_CLI --live INSTANCE_ID --prompt` with a disposable, opted-in TUI.
 
 See [architecture](docs/ARCHITECTURE.md), [protocol](docs/PROTOCOL.md) and [roadmap](docs/ROADMAP.md).
