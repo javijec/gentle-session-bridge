@@ -32,3 +32,7 @@ Remote access: `npm run --silent bridge -- remote HOST /absolute/remote/path/src
 The independent Rust client is in `rust-client/`; see [Rust client](docs/RUST_CLIENT.md) for build, smoke tests and integration boundaries.
 
 See [architecture](docs/ARCHITECTURE.md), [protocol](docs/PROTOCOL.md) and [roadmap](docs/ROADMAP.md).
+
+### Desktop attachment helper (stage 8E)
+
+Build `cargo build --manifest-path rust-client/Cargo.toml --locked --bin gentle-bridge-discovery`. The helper accepts `attach INSTANCE_ID` or `remote-attach HOST REMOTE_CLI INSTANCE_ID`, in addition to existing list operations. It emits one JSON acknowledgement after hello and ping, keeps the authenticated client alive with pings, and disconnects when stdin closes or receives a byte. It never sends prompts, aborts, or terminates the agent. A failed connection exits unsuccessfully; reconnect is explicit.
