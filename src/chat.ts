@@ -6,7 +6,7 @@ import type { HistoryRow, MessageRow, BridgeEvent } from "./transcript.ts";
 
 // Escape terminal control characters in untrusted model/tool output.
 function safe(text: string): string {
-  return text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, (c) => JSON.stringify(c).slice(1, -1));
+  return text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, (c) => "\\x" + c.charCodeAt(0).toString(16).padStart(2, "0"));
 }
 function messageText(row: MessageRow): string {
   const m = row.message;

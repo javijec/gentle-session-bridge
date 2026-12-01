@@ -88,3 +88,33 @@ test("two IPC clients race for one host; retries on a new connection do not dupl
   assert.equal((await b.abort("cancel")).code, "abort_requested");
   assert.equal(f.aborts(), 1);
 });
+
+test("a synchronous host failure cannot cause an automatic duplicate dispatch", () => {
+  let calls = 0;
+  const controller = new SessionControl({
+    isIdle: () => true,
+    hasPendingMessages: () => false,
+    sendPrompt: () => { calls++; throw new Error("uncertain submission"); },
+    abort: () => {},
+  });
+  controller.setEnabled(true);
+  const request = { type: "send_prompt", id: "failure", text: "test" } as const;
+  assert.equal(controller.handle(request).code, "host_error");
+  assert.equal(controller.handle(request).code, "host_error");
+  assert.equal(controller.handle({ ...request, id: "different" }).code, "busy");
+  assert.equal(calls, 1);
+});
+
+test("revoking control prevents new prompts and aborts without changing cached receipts", () => {
+  const f = fixture();
+  f.control.setEnabled(true);
+  const req = { type: "send_prompt", id: "one", text: "first" } as const;
+  assert.equal(f.control.handle(req).code, "dispatched");
+  f.control.agentStarted();
+  f.setIdle(false);
+  f.control.setEnabled(false);
+  assert.equal(f.control.handle(req).code, "dispatched");
+  assert.equal(f.control.handle({ type: "abort", id: "abort" }).code, "disabled");
+  assert.equal(f.aborts(), 0);
+  assert.equal(f.sent.length, 1);
+});

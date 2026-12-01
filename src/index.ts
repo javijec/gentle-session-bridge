@@ -70,7 +70,11 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
       const control = new SessionControl({
         isIdle: () => ctx.isIdle(),
         hasPendingMessages: () => ctx.hasPendingMessages(),
-        sendPrompt: (text) => { pi.sendUserMessage(text); },
+        sendPrompt: (text) => {
+          // Host versions may return void or a promise. Report asynchronous rejection
+          // without releasing the dispatch reservation or retrying the request.
+          void Promise.resolve(pi.sendUserMessage(text)).catch((error: unknown) => report(error, ctx));
+        },
         abort: () => { ctx.abort(); },
       });
       // External mutation is a separate, explicit opt-in for each runtime.

@@ -87,9 +87,9 @@ export class SessionControl {
             catch { receipt = result("host_error"); }
             finally { this.dispatching = false; }
           }
-        } else if (this.dispatching || this.dispatchedAt !== undefined && this.host.isIdle()) {
+        } else if (this.dispatching || (this.dispatchedAt !== undefined && this.host.isIdle())) {
           receipt = result(this.isDispatchUncertain ? "dispatch_uncertain" : "busy");
-        } else if (this.host.isIdle() && !this.working) receipt = result("idle");
+        } else if (this.host.isIdle()) receipt = result("idle");
         else {
           this.host.abort();
           receipt = result("abort_requested");
