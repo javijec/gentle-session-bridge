@@ -1,3 +1,3 @@
 #!/usr/bin/env node
-// Node 24+ supports the erasable TypeScript used by the bridge.
-await import("./cli.ts");
+// Installed packages execute emitted JavaScript, not TypeScript in node_modules.
+await import("../dist/cli.js");
