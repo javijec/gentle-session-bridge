@@ -36,3 +36,13 @@ See [architecture](docs/ARCHITECTURE.md), [protocol](docs/PROTOCOL.md) and [road
 ### Desktop attachment helper (stage 8E)
 
 Build `cargo build --manifest-path rust-client/Cargo.toml --locked --bin gentle-bridge-discovery`. The helper accepts `attach INSTANCE_ID` or `remote-attach HOST REMOTE_CLI INSTANCE_ID`, in addition to existing list operations. It emits one JSON acknowledgement after hello and ping, keeps the authenticated client alive with pings, and disconnects when stdin closes or receives a byte. It never sends prompts, aborts, or terminates the agent. A failed connection exits unsuccessfully; reconnect is explicit.
+
+### Stage 8F — automated desktop attachment checks
+
+Run `cargo test --manifest-path rust-client/Cargo.toml --locked --test desktop_attachment`
+with Node.js 24+ on PATH. The integration tests launch the built discovery
+helper against a synthetic protocol-v1 relay. They verify independent
+attachments and reattachment, rejected handshake identity, cancellation of a
+pending handshake, and heartbeat failure followed by explicit retry. No Pi,
+SSH, API credentials, live agent or model prompt is involved. Real local and
+SSH smoke tests remain distinct from this automated suite.
