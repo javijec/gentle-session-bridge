@@ -33,6 +33,8 @@ The independent Rust client is in `rust-client/`; see [Rust client](docs/RUST_CL
 
 See [architecture](docs/ARCHITECTURE.md), [protocol](docs/PROTOCOL.md) and [roadmap](docs/ROADMAP.md).
 
+Stage 8G.1 adds a per-account installation locator automatically registered by the extension and a packaged CLI. See [installation discovery](docs/INSTALLATION.md).
+
 ### Desktop attachment helper (stage 8E)
 
 Build `cargo build --manifest-path rust-client/Cargo.toml --locked --bin gentle-bridge-discovery`. The helper accepts `attach INSTANCE_ID` or `remote-attach HOST REMOTE_CLI INSTANCE_ID`, in addition to existing list operations. It emits one JSON acknowledgement after hello and ping, keeps the authenticated client alive with pings, and disconnects when stdin closes or receives a byte. It never sends prompts, aborts, or terminates the agent. A failed connection exits unsuccessfully; reconnect is explicit.
