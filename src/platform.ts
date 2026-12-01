@@ -23,10 +23,20 @@ export function psQuote(value: string): string {
 }
 function powershell(script: string): string {
   const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
-  return execFileSync(join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
-      Buffer.from("$ErrorActionPreference='Stop'; " + script, "utf16le").toString("base64")],
-    { encoding: "utf8", windowsHide: true, timeout: 15000, maxBuffer: 65536 }).trim();
+  // Keep diagnostics plain UTF-8 and avoid printing the encoded script on failure.
+  const wrapped = "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; " +
+    "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; try { " + script +
+    " } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
+  try {
+    return execFileSync(join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+        Buffer.from(wrapped, "utf16le").toString("base64")],
+      { encoding: "utf8", windowsHide: true, timeout: 15000, maxBuffer: 65536, stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch (error) {
+    const failure = error as { stderr?: string; status?: number; code?: string };
+    const detail = typeof failure.stderr === "string" ? failure.stderr.trim().slice(0, 2048) : "";
+    throw new Error("Windows security/process check failed: " + (detail || failure.code || String(failure.status ?? "unknown error")));
+  }
 }
 
 /** Fail closed if the file or directory can be accessed by an unrelated Windows user. */
@@ -36,20 +46,25 @@ export function assertWindowsPrivate(path: string, createDirectory = false): voi
     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
     $allowed = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544')
     if (${createDirectory ? "$true" : "$false"} -and -not [System.IO.Directory]::Exists($p)) {
-      $security = New-Object System.Security.AccessControl.DirectorySecurity
+      $security = [System.Security.AccessControl.DirectorySecurity]::new()
       $security.SetOwner($sid)
       $security.SetAccessRuleProtection($true, $false)
       foreach ($id in $allowed) {
-        $identity = New-Object System.Security.Principal.SecurityIdentifier($id)
-        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($identity, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+        $identity = [System.Security.Principal.SecurityIdentifier]::new($id)
+        $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($identity, [System.Security.AccessControl.FileSystemRights]::FullControl, ([System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit), [System.Security.AccessControl.PropagationFlags]::None, [System.Security.AccessControl.AccessControlType]::Allow)
         $security.AddAccessRule($rule)
       }
       [void][System.IO.Directory]::CreateDirectory($p, $security)
     }
-    $item = Get-Item -LiteralPath $p -Force
-    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Unsafe reparse point' }
-    if (${createDirectory ? "$true" : "$false"} -and -not $item.PSIsContainer) { throw 'Expected a directory' }
-    $acl = Get-Acl -LiteralPath $p
+    # Windows PowerShell 5.1 uses .NET Framework. Avoid Get-Acl/Get-Item
+    # and module autoloading (including incompatible inherited PSModulePath).
+    $attributes = [System.IO.File]::GetAttributes($p)
+    if ($attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Unsafe reparse point' }
+    $isDirectory = ($attributes -band [System.IO.FileAttributes]::Directory) -ne 0
+    if (${createDirectory ? "$true" : "$false"} -and -not $isDirectory) { throw 'Expected a directory' }
+    $sections = [System.Security.AccessControl.AccessControlSections]::Owner -bor [System.Security.AccessControl.AccessControlSections]::Access
+    if ($isDirectory) { $acl = [System.IO.Directory]::GetAccessControl($p, $sections) }
+    else { $acl = [System.IO.File]::GetAccessControl($p, $sections) }
     if ($acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { throw 'Unexpected owner' }
     if (${createDirectory ? "$true" : "$false"} -and -not $acl.AreAccessRulesProtected) { throw 'Directory ACL must not inherit' }
     foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {

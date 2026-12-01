@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
@@ -10,7 +10,7 @@ import { securePipeServer, securePipeConnect } from "../src/pipe-security.ts";
 import { socketPath } from "../src/socket-path.ts";
 import { SessionRegistry } from "../src/registry.ts";
 import { createSessionLifecycle } from "../src/session.ts";
-import { localTransport } from "../src/platform.ts";
+import { localTransport, assertWindowsPrivate } from "../src/platform.ts";
 import { IpcServer } from "../src/ipc-server.ts";
 import { IpcClient } from "../src/ipc-client.ts";
 import { SessionControl } from "../src/control.ts";
@@ -99,4 +99,18 @@ test("PSK IPC authenticates both sides and rejects wrong keys and plaintext", { 
   const [data] = await received;
   assert.equal(String(data), "authenticated");
   assert.equal(accepted, 1);
+});
+
+test("Windows ACL checks work without PowerShell module autoload and reject inherited directories", { skip: process.platform !== "win32", timeout: 30000 }, t => {
+  const root = mkdtempSync(join(tmpdir(), "gsb-acl-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const privateDir = join(root, "private");
+  assertWindowsPrivate(privateDir, true);
+  const file = join(privateDir, "test.key");
+  writeFileSync(file, "fixture", { flag: "wx" });
+  assertWindowsPrivate(file);
+  const inherited = join(privateDir, "inherited");
+  mkdirSync(inherited);
+  assert.throws(() => assertWindowsPrivate(inherited, true), /Directory ACL must not inherit/);
+  assert.throws(() => assertWindowsPrivate(file, true), /Expected a directory/);
 });

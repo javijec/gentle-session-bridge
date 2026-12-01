@@ -7,3 +7,5 @@ Run npm run validate on each host and npm run validate -- --live INSTANCE_ID --p
 macOS and Windows require additional regression coverage; Linux-specific permission and process fixtures remain Linux-only.
 
 The portable test suite also probes the PSK channel on every OS using its native IPC endpoint, including rejection of plaintext and wrong keys. The Windows ACL and SSH process-launch implementation still needs real Windows execution. Windows uses a longer SSH timeout for PowerShell-based local discovery. macOS process start time is second-resolution; fine-grained process identity and security hardening remain release gates.
+
+Windows ACL inspection uses .NET Framework File/Directory.GetAccessControl directly from Windows PowerShell 5.1 rather than importing Microsoft.PowerShell.Security. It verifies the same owner, reparse-point, inheritance and allowed SID restrictions and fails closed with concise diagnostics if the security check fails.
