@@ -21,7 +21,7 @@ async fn attach(bridge: Bridge, id: &str) -> Result<(), Box<dyn Error>> {
     let (stop, stopped) = mpsc::channel();
     std::thread::spawn(move || {
         // EOF (or any byte) means detach; this thread owns no session handles.
-        let _ = std::io::stdin().read(&mut [0u8; 1]);
+        let _ = std::io::stdin().read_exact(&mut [0u8; 1]);
         let _ = stop.send(());
     });
     let mut client = bridge.connect(id).await?;
