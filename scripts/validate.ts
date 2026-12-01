@@ -60,6 +60,7 @@ async function main(): Promise<void> {
   if (install) run("Dependency installation", ["install"]);
   run("Typecheck", ["run", "typecheck"]);
   run("Unit and integration tests", ["test"]);
+  run("Build distributable CLI", ["run", "build"]);
   run("Package dry-run", ["pack", "--dry-run"]);
   if (audit) run("Dependency audit", ["audit"]);
   if (live) {
