@@ -80,3 +80,28 @@ extension once to register it. Existing Rust helper commands remain unchanged.
 The Linux extension lifecycle test also exercises the direct CLI and checks
 that the original runtime survives detach. Remote automatic resolution is
 not part of 8G.2.
+
+## Stage 9A — read-only desktop transcript
+The updated compiled CLI accepts desktop-watch INSTANCE_ID (local execution
+on the agent machine). It uses the advertised registry and the same-user
+IPC client; the desktop can invoke it through the verified SSH transport.
+Keep stdin open; EOF or a byte detaches without terminating the runtime.
+No prompt, abort, control enablement or second agent is started.
+
+Stdout is versioned newline-delimited JSON. Each frame contains version: 1
+and instanceId. A snapshot begins with type=snapshot_begin, seq, status,
+count; snapshot_row carries index and row; snapshot_end repeats seq.
+The receiver must commit only the complete matching snapshot. Subsequent
+type=event frames carry seq, kind and data. Message and tool updates carry
+the same full authoritative row as IPC; history.reset is followed by a
+fresh snapshot. A replay overflow during subscription also reloads history.
+On disconnect reopen the same instance for a fresh snapshot; automatic
+network reconnect is not introduced by 9A. Limits: 64 KiB per line, 4096
+history rows, 32 MiB of row data and 1 MiB pending event output. Excessive
+history or a slow consumer fails explicitly rather than silently truncating.
+
+Development validation: npm run validate; npm run build. Re-register the
+updated CLI by opening a new Gentle Shell session and use the GPUI
+feat/09a-external-chat-stream branch. Older desktop-list and desktop-attach
+commands are unchanged. The extension lifecycle test covers read-only watch,
+event order, history reset and detach on Linux.
