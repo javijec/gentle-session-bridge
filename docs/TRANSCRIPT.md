@@ -18,6 +18,6 @@ npm run --silent bridge -- history INSTANCE_ID
 npm run --silent bridge -- watch INSTANCE_ID
 npm run --silent bridge -- watch INSTANCE_ID --after LAST_CONSUMED_SEQ
 ```
-watch outputs a snapshot then NDJSON events, not a rendered chat. Resume uses the same instance and last applied sequence; if replay is unavailable it prints a replacement snapshot. A history.reset closes watch with instructions to restart it; automatic reconnect/branch replacement rendering is deferred. Do not use raw event output as a second conversation. No prompt/abort operations exist yet.
+watch outputs a snapshot then NDJSON events, not a rendered chat. Resume uses the same instance and last applied sequence; if replay is unavailable it prints a replacement snapshot. A history.reset causes watch to reconnect to the same runtime and print a replacement snapshot automatically. Reconnection after ordinary network/process loss is deferred; restart watch with --after to resume. Do not use raw event output as a second conversation. No prompt/abort operations exist yet.
 
 Test with a real TUI: send a prompt before connecting, verify history; open two watch clients, send another prompt that uses a tool, compare event IDs/order; disconnect one, record its last sequence, reconnect with --after while the same session is running. Test a new/resumed conversation and branch navigation. Large payload previews and extension-specific UI are known limitations.

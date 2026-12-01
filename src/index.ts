@@ -85,7 +85,7 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
   pi.on("tool_execution_update", (event) => { server?.transcript.tool("update", event); });
   pi.on("tool_execution_end", (event) => { server?.transcript.tool("end", event); });
   pi.on("session_tree", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch()); });
-  pi.on("session_compact", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch()); });
+  pi.on("session_compact", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch(), true, true); });
   pi.on("model_select", (event, ctx) => publish(ctx, event.model));
 
   pi.registerCommand("gentle-session-bridge", {

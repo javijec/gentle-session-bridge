@@ -117,7 +117,7 @@ export class Transcript {
   }
 
   /** Rebuild from the host's selected branch, retaining live IDs when possible. */
-  reconcile(branch: readonly unknown[], notify = true): void {
+  reconcile(branch: readonly unknown[], notify = true, preserveStreaming = false): void {
     const next: MessageRow[] = [];
     const previous = this.rows;
     const used = new Set<string>();
@@ -135,8 +135,10 @@ export class Transcript {
       used.add(id);
       next.push({ kind: "message", id, phase: "complete", message });
     }
+    if (preserveStreaming) {
+      next.push(...previous.filter((row) => row.phase === "streaming" && !used.has(row.id)));
+    } else this.active.clear();
     this.rows = next;
-    this.active.clear();
     if (notify && !equal(previous, next)) this.emit("history.reset", {});
   }
 }

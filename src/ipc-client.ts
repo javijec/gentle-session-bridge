@@ -20,6 +20,7 @@ export class IpcClient {
     socket.on("data", (chunk: Buffer) => {
       try {
         this.decoder.push(chunk, (value) => {
+          if (this.closed) return;
           if (isObject(value) && value.type === "event") {
             if (!this.eventHandler || !isCursor(value.seq) || value.seq !== (this.cursor ?? -1) + 1 || value.instanceId !== this.instanceId || typeof value.kind !== "string") throw new Error("Unexpected event or sequence gap");
             this.cursor = value.seq;

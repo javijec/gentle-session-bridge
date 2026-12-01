@@ -2,6 +2,43 @@ import { createInterface } from "node:readline";
 import { SessionRegistry } from "./registry.ts";
 import { IpcClient } from "./ipc-client.ts";
 
+async function watch(instanceId: string, resume: number | undefined): Promise<void> {
+  let cursor = resume;
+  for (;;) {
+    const client = await IpcClient.connect(instanceId);
+    let reset = false;
+    let slow = false;
+    try {
+      const closed = new Promise<void>((resolve) => client.onClose(resolve));
+      const load = async (): Promise<number> => {
+        const snapshot = await client.history();
+        const line = JSON.stringify({ type: "snapshot", instanceId, ...snapshot }) + "\n";
+        await new Promise<void>((resolve, reject) => {
+          process.stdout.write(line, (error) => error ? reject(error) : resolve());
+        });
+        return snapshot.seq;
+      };
+      if (cursor === undefined) cursor = await load();
+      const handler = (event: import("./transcript.ts").BridgeEvent): void => {
+        if (reset || slow) return;
+        if (process.stdout.writableLength > 1024 * 1024) {
+          slow = true; client.close(); return;
+        }
+        process.stdout.write(JSON.stringify(event) + "\n");
+        if (event.kind === "history.reset") { reset = true; client.close(); }
+      };
+      let subscribed = await client.subscribe(cursor, handler);
+      if (!subscribed) subscribed = await client.subscribe(await load(), handler);
+      if (!subscribed) throw new Error("Events changed too quickly; retry watch to obtain a fresh snapshot");
+      await closed;
+    } finally { client.close(); }
+    if (slow) throw new Error("Output reader too slow; resume from the last consumed sequence");
+    if (!reset) return;
+    // Rebuild the transcript after a host branch change, rather than append to stale history.
+    cursor = undefined;
+  }
+}
+
 async function main(): Promise<void> {
   const [command, instanceId, ...extra] = process.argv.slice(2);
   if (command === "list" && !instanceId && extra.length === 0) {
@@ -16,6 +53,7 @@ async function main(): Promise<void> {
   }
   const record = new SessionRegistry().list().find((entry) => entry.instanceId === instanceId);
   if (!record || record.transport !== "unix") throw new Error("No active Unix session with that instance ID");
+  if (command === "watch") { await watch(instanceId, resume); return; }
   const client = await IpcClient.connect(instanceId);
   try {
     if (command === "ping") {
@@ -25,34 +63,6 @@ async function main(): Promise<void> {
     }
     if (command === "history") {
       console.log(JSON.stringify(await client.history(), null, 2));
-      return;
-    }
-    if (command === "watch") {
-      let cursor = resume;
-      if (cursor === undefined) {
-        const snapshot = await client.history();
-        console.log(JSON.stringify({ type: "snapshot", instanceId, ...snapshot }));
-        cursor = snapshot.seq;
-      }
-      let reset = false;
-      const closed = new Promise<void>((resolve) => client.onClose(resolve));
-      const handler = (event: import("./transcript.ts").BridgeEvent): void => {
-        if (!process.stdout.write(JSON.stringify(event) + "\n")) {
-          // Never build an unbounded queue if the reader is slow; resume from the last consumed sequence.
-          client.close();
-          return;
-        }
-        if (event.kind === "history.reset") { reset = true; client.close(); }
-      };
-      let subscribed = await client.subscribe(cursor, handler);
-      if (!subscribed) {
-        const snapshot = await client.history();
-        console.log(JSON.stringify({ type: "snapshot", instanceId, ...snapshot }));
-        subscribed = await client.subscribe(snapshot.seq, handler);
-      }
-      if (!subscribed) throw new Error("Events changed too quickly; retry watch to obtain a fresh snapshot");
-      await closed;
-      if (reset) console.error("History changed; run watch again to load the authoritative branch");
       return;
     }
     console.log(`Connected to ${instanceId}; enter ping or quit`);

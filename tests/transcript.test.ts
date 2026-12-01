@@ -67,3 +67,28 @@ test("snapshot cursor closes race with live events and two clients see identical
   assert.deepEqual(replay.map(e => e.seq), [6]);
   assert.equal(replay[0]?.kind, "message.end");
 });
+
+test("compaction preserves the current streaming message identity", () => {
+  const transcript = new Transcript("instance");
+  transcript.message("start", msg("assistant", "", 3));
+  const id = transcript.snapshot().rows[0]?.id;
+  transcript.reconcile([], true, true);
+  transcript.message("update", msg("assistant", "still streaming", 3));
+  assert.equal(transcript.snapshot().rows.length, 1);
+  assert.equal(transcript.snapshot().rows[0]?.id, id);
+});
+
+test("snapshot pages remain fixed when live messages arrive", { skip: process.platform !== "linux", timeout: 10000 }, async (t) => {
+  const id = createSessionLifecycle().instanceId;
+  const transcript = new Transcript(id, [entry("a", msg("user", "first", 1))]);
+  const server = await IpcServer.start(id, undefined, transcript);
+  t.after(() => server.close());
+  const client = await IpcClient.connect(id);
+  t.after(() => client.close());
+  const snapshot = await client.history();
+  for (let i = 0; i < REPLAY_LIMIT + 1; i++) transcript.agent(true);
+  assert.equal(await client.subscribe(snapshot.seq, () => {}), false);
+  const fresh = await client.history();
+  assert.equal(fresh.rows.length, 1);
+  assert.ok(await client.subscribe(fresh.seq, () => {}));
+});
