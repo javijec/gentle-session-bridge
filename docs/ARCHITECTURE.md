@@ -8,4 +8,4 @@ Discovery is separate from conversation history. A per-user registry may hold on
 
 The runtime owns authoritative history and event order. Clients render confirmed events, not speculative independent histories. Snapshots and sequence numbers are needed for attach/reconnect. Prompt admission must respect the host's busy state and existing permission hooks. Do not bypass trust prompts or model/tool approvals. Multiple clients should not race to resolve the same interactive request.
 
-Stage 1 registers only lifecycle hooks and a status command. No IPC listener, registry, persistence or external control exists.
+Stage 2 adds a Linux-only per-user metadata registry and a read-only discovery CLI. See [discovery](DISCOVERY.md). No IPC listener or external control exists.
