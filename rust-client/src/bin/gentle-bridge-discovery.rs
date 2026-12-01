@@ -4,7 +4,8 @@ use std::{env, error::Error, path::PathBuf};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let cli = PathBuf::from(env::var_os("GENTLE_BRIDGE_CLI").ok_or("GENTLE_BRIDGE_CLI is required")?);
+    let cli =
+        PathBuf::from(env::var_os("GENTLE_BRIDGE_CLI").ok_or("GENTLE_BRIDGE_CLI is required")?);
     if !cli.is_absolute() {
         return Err("GENTLE_BRIDGE_CLI must be an absolute path".into());
     }
