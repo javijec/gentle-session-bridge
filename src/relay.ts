@@ -33,7 +33,7 @@ export async function relayTransport(socket: Duplex, input: Readable = process.s
     output.on("error", failed);
     socket.pipe(output, { end: false });
     input.pipe(socket);
-    socket.once("close", (hadError) => finish(hadError ? new Error("Bridge relay failed") : undefined));
+    socket.once("close", (hadError?: boolean) => finish(hadError ? new Error("Bridge relay failed") : undefined));
     // EOF from SSH stdin closes the Unix connection, not the agent.
     input.once("end", () => socket.end());
   });
