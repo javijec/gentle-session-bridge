@@ -7,6 +7,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerBridge } from "../src/index.ts";
 import { SessionRegistry } from "../src/registry.ts";
 import { IpcClient } from "../src/ipc-client.ts";
+import { describeInstallation, readInstallation, writeInstallation } from "../src/installation.ts";
 
 test("publishes lifecycle, model and agent status with Unix transport", { skip: process.platform !== "linux" }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), "gsb-extension-"));
@@ -31,7 +32,10 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
     on: (name: string, handler: Handler) => events.set(name, handler),
     registerCommand: (name: string, options: { handler: Command }) => commands.set(name, options.handler),
   };
-  registerBridge(host as unknown as ExtensionAPI, () => registry);
+  const locator = join(root, "installation", "installation.json");
+  registerBridge(host as unknown as ExtensionAPI, () => registry, (active) => {
+    writeInstallation(describeInstallation(active.directory), locator);
+  });
   assert.deepEqual([...events.keys()], ["session_start", "session_shutdown", "agent_start", "agent_end", "message_start", "message_update", "message_end", "tool_execution_start", "tool_execution_update", "tool_execution_end", "session_tree", "session_compact", "model_select"]);
   const command = commands.get("gentle-session-bridge");
   assert.ok(command);
@@ -41,6 +45,7 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
     finally { rmSync(root, { recursive: true, force: true }); }
   });
   await emit("session_start");
+  assert.equal(readInstallation(locator)?.registry, registry.directory);
   const first = registry.list()[0];
   assert.ok(first);
   assert.equal(first.sessionId, "first");
@@ -76,6 +81,7 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   await command("", ctx);
   await emit("session_shutdown");
   assert.deepEqual(registry.list(), []);
+  assert.equal(readInstallation(locator)?.registry, registry.directory);
   await assert.rejects(IpcClient.connect(first.instanceId));
   sessionId = "second";
   await emit("session_start");
