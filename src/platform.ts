@@ -45,7 +45,17 @@ export function assertWindowsPrivate(path: string, createDirectory = false): voi
     $p = ${psQuote(path)}
     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
     $allowed = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544')
-    if (${createDirectory ? "$true" : "$false"} -and -not [System.IO.Directory]::Exists($p)) {
+    # Inspect the existing entry before attempting creation. Only absence permits
+    # creation; access errors and existing files/reparse points must fail closed.
+    $attributes = $null
+    try { $attributes = [System.IO.File]::GetAttributes($p) }
+    catch [System.IO.FileNotFoundException] { }
+    catch [System.IO.DirectoryNotFoundException] { }
+    if ($null -ne $attributes) {
+      if ($attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Unsafe reparse point' }
+      if (${createDirectory ? "$true" : "$false"} -and -not ($attributes -band [System.IO.FileAttributes]::Directory)) { throw 'Expected a directory' }
+    }
+    if (${createDirectory ? "$true" : "$false"} -and $null -eq $attributes) {
       $security = [System.Security.AccessControl.DirectorySecurity]::new()
       $security.SetOwner($sid)
       $security.SetAccessRuleProtection($true, $false)

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
@@ -113,4 +113,6 @@ test("Windows ACL checks work without PowerShell module autoload and reject inhe
   mkdirSync(inherited);
   assert.throws(() => assertWindowsPrivate(inherited, true), /Directory ACL must not inherit/);
   assert.throws(() => assertWindowsPrivate(file, true), /Expected a directory/);
+  assert.equal(readFileSync(file, "utf8"), "fixture", "Existing file must not be replaced or modified");
+  assertWindowsPrivate(privateDir, true); // Existing private directories remain valid.
 });
