@@ -8,6 +8,14 @@
 6. CLI and SSH transport with reconnect — provisionally closed by maintainer decision. Linux and Windows local sessions and Windows-to-Linux discovery reported working; real remote prompts, reverse SSH, interruption and macOS validation deferred.
 7. Independent Rust client crate in this repository; GPUI integration begins in stage 8.
 8. Session discovery UI and workspaces.
+   - 8G.1: stable installation locator and packaged CLI.
+   - 8G.2: automatic local discovery in GPUI.
+   - 8G.3: automatic SSH alias discovery.
+   - 8G.4: password authentication and secure credential storage.
+   - 8G.5: import SSH aliases.
+   - 8G.6: authorized installation/update.
+   - 8G.7: Machine Manager settings.
+   - 8G.8: cross-platform validation.
 9. Desktop chat integration.
 10. Machines and extension installer.
 11. Advanced Gentle Shell actions, permission and modal compatibility.
