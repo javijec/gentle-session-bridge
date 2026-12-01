@@ -6,7 +6,7 @@ use std::{
     io::{Read, Write},
     path::PathBuf,
     sync::mpsc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 fn emit(value: serde_json::Value) -> std::io::Result<()> {
@@ -24,23 +24,34 @@ async fn attach(bridge: Bridge, id: &str) -> Result<(), Box<dyn Error>> {
         let _ = std::io::stdin().read_exact(&mut [0u8; 1]);
         let _ = stop.send(());
     });
-    let mut client = bridge.connect(id).await?;
-    client.ping().await?;
-    emit(serde_json::json!({
-        "version": 1, "type": "attached", "instanceId": client.instance_id()
-    }))?;
-    let mut next_ping = Instant::now() + Duration::from_secs(5);
-    loop {
-        if !matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty)) {
-            break;
+    let disconnected = async {
+        loop {
+            if !matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        if Instant::now() >= next_ping {
+    };
+    let connected = async {
+        let mut client = bridge.connect(id).await?;
+        client.ping().await?;
+        emit(serde_json::json!({
+            "version": 1, "type": "attached", "instanceId": client.instance_id()
+        }))?;
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
             client.ping().await?;
-            next_ping = Instant::now() + Duration::from_secs(5);
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        #[allow(unreachable_code)]
+        Ok::<(), Box<dyn Error>>(())
+    };
+    // Cancel a pending hello or ping too. Dropping the client/transport
+    // closes its own helper, never the original agent.
+    tokio::select! {
+        biased;
+        () = disconnected => Ok(()),
+        result = connected => result,
     }
-    Ok(())
 }
 
 #[tokio::main(flavor = "current_thread")]
