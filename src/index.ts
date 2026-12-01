@@ -1,0 +1,138 @@
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { PROTOCOL_VERSION } from "./protocol.ts";
+import { createSessionLifecycle, type SessionLifecycle } from "./session.ts";
+import { SessionRegistry, type SessionStatus } from "./registry.ts";
+import { IpcServer } from "./ipc-server.ts";
+import { Transcript } from "./transcript.ts";
+import { SessionControl } from "./control.ts";
+import { localDiagnostics } from "./diagnostics.ts";
+
+export default function gentleSessionBridge(pi: ExtensionAPI): void { registerBridge(pi); }
+
+export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new SessionRegistry()): void {
+  let lifecycle: SessionLifecycle | undefined;
+  let registry: SessionRegistry | undefined;
+  let server: IpcServer | undefined;
+  let status: SessionStatus = "idle";
+  let published = false;
+  let failure: string | undefined;
+
+  function report(error: unknown, ctx: ExtensionContext): void {
+    const message = error instanceof Error ? error.message : String(error);
+    if (failure !== message && ctx.hasUI) ctx.ui.notify(`Gentle Session Bridge: ${message}`, "warning");
+    failure = message;
+  }
+
+  function publish(ctx: ExtensionContext, model = ctx.model): void {
+    if (!lifecycle || !registry || !server) return;
+    try {
+      registry.publish(lifecycle, {
+        sessionId: ctx.sessionManager.getSessionId(),
+        cwd: ctx.cwd,
+        model: model ? `${model.provider}/${model.id}` : null,
+        status,
+        transport: server.transport,
+      });
+      published = true;
+      failure = undefined;
+    } catch (error) { published = false; report(error, ctx); }
+  }
+
+  async function stop(ctx: ExtensionContext): Promise<void> {
+    const oldServer = server;
+    const oldRegistry = registry;
+    const oldLife = lifecycle;
+    server = undefined;
+    lifecycle = undefined;
+    registry = undefined;
+    published = false;
+    try { if (oldServer) await oldServer.close(); }
+    catch (error) { report(error, ctx); }
+    try { if (oldLife && oldRegistry) oldRegistry.remove(oldLife.instanceId); }
+    catch (error) { report(error, ctx); }
+  }
+
+  // Pi awaits lifecycle handlers. Serialize start/shutdown defensively as well.
+  let transition = Promise.resolve();
+  function lifecycleTask(task: () => Promise<void>): Promise<void> {
+    transition = transition.then(task, task);
+    return transition;
+  }
+
+  pi.on("session_start", (_event, ctx) => lifecycleTask(async () => {
+    await stop(ctx);
+    if (!ctx.hasUI) return;
+    try {
+      registry = makeRegistry();
+      registry.list();
+      lifecycle = createSessionLifecycle();
+      status = "idle";
+      const transcript = new Transcript(lifecycle.instanceId, ctx.sessionManager.getBranch());
+      const control = new SessionControl({
+        isIdle: () => ctx.isIdle(),
+        hasPendingMessages: () => ctx.hasPendingMessages(),
+        sendPrompt: (text) => {
+          // Host versions may return void or a promise. Report asynchronous rejection
+          // without releasing the dispatch reservation or retrying the request.
+          void Promise.resolve(pi.sendUserMessage(text)).catch((error: unknown) => report(error, ctx));
+        },
+        abort: () => { ctx.abort(); },
+      });
+      // External mutation is a separate, explicit opt-in for each runtime.
+      server = await IpcServer.start(lifecycle.instanceId, (error) => report(error, ctx), transcript, control);
+      publish(ctx);
+      if (!published) await stop(ctx);
+    } catch (error) { report(error, ctx); await stop(ctx); }
+  }));
+  pi.on("session_shutdown", (_event, ctx) => lifecycleTask(() => stop(ctx)));
+  pi.on("agent_start", (_event, ctx) => { status = "working"; publish(ctx); server?.control?.agentStarted(); server?.transcript.agent(true); });
+  pi.on("agent_end", (_event, ctx) => {
+    server?.control?.agentEnded();
+    status = "idle"; publish(ctx);
+    server?.transcript.reconcile(ctx.sessionManager.getBranch());
+    server?.transcript.agent(false);
+  });
+  pi.on("message_start", (event) => { server?.transcript.message("start", event.message); });
+  pi.on("message_update", (event) => { server?.transcript.message("update", event.message); });
+  pi.on("message_end", (event) => { server?.transcript.message("end", event.message); });
+  pi.on("tool_execution_start", (event) => { server?.transcript.tool("start", event); });
+  pi.on("tool_execution_update", (event) => { server?.transcript.tool("update", event); });
+  pi.on("tool_execution_end", (event) => { server?.transcript.tool("end", event); });
+  pi.on("session_tree", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch()); });
+  pi.on("session_compact", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch(), true, true); });
+  pi.on("model_select", (event, ctx) => publish(ctx, event.model));
+
+  pi.registerCommand("gentle-session-bridge", {
+    description: "Show bridge status, diagnostics or enable/disable/reset external control",
+    handler: async (args, ctx) => {
+      if (!ctx.hasUI) return;
+      const action = args.trim();
+      const control = server?.control;
+      if (action === "enable" || action === "disable") {
+        if (!control) { ctx.ui.notify("Gentle Session Bridge: control unavailable", "warning"); return; }
+        control.setEnabled(action === "enable");
+        ctx.ui.notify(`Gentle Session Bridge: external control ${control.isEnabled ? "enabled" : "disabled"}`, "info");
+        return;
+      }
+      if (action === "reset-control") {
+        const cleared = control?.clearUnconfirmed();
+        ctx.ui.notify(cleared ? "Gentle Session Bridge: unconfirmed dispatch cleared" : "Gentle Session Bridge: no safe dispatch reset available", cleared ? "info" : "warning");
+        return;
+      }
+      if (action === "diagnose") {
+        try {
+          const d = localDiagnostics(registry?.directory, lifecycle?.instanceId);
+          ctx.ui.notify(`Bridge diagnostic: ${d.platform}/${d.runtime}; PID ${d.pid}; instance ${d.instanceId ?? "none"}`, "info");
+          ctx.ui.notify(`Registry: ${d.registryPath}; record exists: ${d.recordExists ?? "n/a"}; IDs: ${d.registry.ids.length}`, "info");
+          if (d.credentialsPath) ctx.ui.notify(`Credentials: ${d.credentialsPath}; key exists: ${d.credentialExists ?? "n/a"}`, "info");
+          ctx.ui.notify(`LOCALAPPDATA: ${d.localAppData ?? "(unset)"}; process identity: ${d.processInfo?.identity ?? d.processError ?? "unavailable"}; published: ${published}`, "info");
+          if (failure) ctx.ui.notify(`Last bridge error: ${failure}`, "warning");
+        } catch (error) { report(error, ctx); }
+        return;
+      }
+      if (action) { ctx.ui.notify("Usage: /gentle-session-bridge [enable|disable|reset-control|diagnose]", "warning"); return; }
+      const state = published && server ? `active; discovery enabled; transport ${server.transport}` : "inactive; discovery unavailable; transport disabled";
+      ctx.ui.notify(`Gentle Session Bridge: ${state}; protocol v${PROTOCOL_VERSION}`, "info");
+    },
+  });
+}
