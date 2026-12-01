@@ -113,7 +113,7 @@ export class IpcClient {
     return this.controlRequest({ type: "abort", id });
   }
 
-  async history(): Promise<Snapshot> {
+  async history(limits?: { maxRows: number; maxBytes: number }): Promise<Snapshot> {
     const id = randomUUID();
     const header = await this.exchange({ type: "snapshot", id });
     if (!isObject(header) || header.type !== "snapshot_ok" || header.id !== id ||
@@ -122,7 +122,11 @@ export class IpcClient {
     }
     this.eventHandler = undefined;
     this.cursor = undefined;
+    if (limits && header.count > limits.maxRows) {
+      this.close(); throw new Error("Desktop history exceeds row limit");
+    }
     const rows: HistoryRow[] = [];
+    let bytes = 0;
     for (let index = 0; index < header.count; index++) {
       const itemId = randomUUID();
       const item = await this.exchange({ type: "history_item", id: itemId, index });
@@ -131,6 +135,12 @@ export class IpcClient {
           (item.row.kind !== "message" && item.row.kind !== "tool") ||
           (item.row.phase !== "streaming" && item.row.phase !== "complete")) {
         this.close(); throw new Error("Invalid snapshot item");
+      }
+      if (limits) {
+        bytes += Buffer.byteLength(JSON.stringify(item.row));
+        if (bytes > limits.maxBytes) {
+          this.close(); throw new Error("Desktop history exceeds byte limit");
+        }
       }
       rows.push(item.row as unknown as HistoryRow);
     }
