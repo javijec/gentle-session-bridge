@@ -49,13 +49,19 @@ pub struct DiscoveryCatalog {
 impl DiscoveryCatalog {
     pub fn begin_refresh(&mut self, source: impl Into<String>) -> RefreshToken {
         let source = source.into();
-        self.generation = self.generation.checked_add(1).expect("discovery generation exhausted");
+        self.generation = self
+            .generation
+            .checked_add(1)
+            .expect("discovery generation exhausted");
         let generation = self.generation;
-        let snapshot = self.sources.entry(source.clone()).or_insert_with(|| SourceSnapshot {
-            state: DiscoveryState::Loading,
-            sessions: Vec::new(),
-            generation,
-        });
+        let snapshot = self
+            .sources
+            .entry(source.clone())
+            .or_insert_with(|| SourceSnapshot {
+                state: DiscoveryState::Loading,
+                sessions: Vec::new(),
+                generation,
+            });
         snapshot.state = DiscoveryState::Loading;
         snapshot.generation = generation;
         RefreshToken { source, generation }
@@ -99,10 +105,13 @@ impl DiscoveryCatalog {
         let mut groups: BTreeMap<WorkspaceKey, Vec<&Session>> = BTreeMap::new();
         for (source, snapshot) in &self.sources {
             for session in &snapshot.sessions {
-                groups.entry(WorkspaceKey {
-                    source: source.clone(),
-                    cwd: session.cwd.clone(),
-                }).or_default().push(session);
+                groups
+                    .entry(WorkspaceKey {
+                        source: source.clone(),
+                        cwd: session.cwd.clone(),
+                    })
+                    .or_default()
+                    .push(session);
             }
         }
         for sessions in groups.values_mut() {
@@ -152,14 +161,19 @@ mod tests {
     }
 
     fn key(source: &str, id: &str) -> RuntimeKey {
-        RuntimeKey { source: source.into(), instance_id: id.into() }
+        RuntimeKey {
+            source: source.into(),
+            instance_id: id.into(),
+        }
     }
 
     #[test]
     fn groups_by_source_and_path_without_merging_runtime_instances() {
         let mut catalog = DiscoveryCatalog::default();
         let local = catalog.begin_refresh("local");
-        assert!(catalog.complete_refresh(local, Ok(vec![session(A, "/repo"), session(B, "/repo")])));
+        assert!(
+            catalog.complete_refresh(local, Ok(vec![session(A, "/repo"), session(B, "/repo")]))
+        );
         let remote = catalog.begin_refresh("ssh");
         assert!(catalog.complete_refresh(remote, Ok(vec![session(A, "/repo")])));
         let groups = catalog.workspaces();
