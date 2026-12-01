@@ -1,4 +1,5 @@
 //! Asynchronous protocol-v1 client. Transport is delegated to the existing bridge helper.
+pub mod discovery;
 mod protocol;
 mod transport;
 mod watch;
