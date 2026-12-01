@@ -8,7 +8,7 @@ The extension currently registers a diagnostic command and tracks its lifecycle 
 
 ## Development
 
-Use Node.js 24 and npm.
+Use Node.js 24 and npm on Linux. All development checks currently run locally; GitHub Actions CI is disabled. Windows and macOS validation is deferred.
 
 ```sh
 npm install
