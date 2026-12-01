@@ -1,0 +1,66 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { liveSmoke } from "./live-smoke.ts";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const usage = `Usage: npm run validate -- [--install] [--audit] [--live [INSTANCE_ID]] [--prompt]
+  No flags: typecheck, all tests, npm pack dry-run (no real agent required).
+  --install: run npm install first.
+  --audit: also run npm audit (reports vulnerabilities; never fixes them).
+  --live: verify an existing idle Gentle Shell session; select automatically only if exactly one is active.
+  --prompt: additionally send one test prompt (requires --live with an explicit instance ID and TUI opt-in).
+`;
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  if (args.includes("--help") || args.includes("-h")) { console.log(usage); return; }
+  let install = false, audit = false, live = false, prompt = false;
+  let id: string | undefined;
+  const seen = new Set<string>();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (seen.has(arg)) throw new Error(`Duplicate option: ${arg}`);
+    seen.add(arg);
+    if (arg === "--install") install = true;
+    else if (arg === "--audit") audit = true;
+    else if (arg === "--prompt") prompt = true;
+    else if (arg === "--live") {
+      live = true;
+      const next = args[i + 1];
+      if (next && !next.startsWith("-")) { id = next; i++; }
+    } else throw new Error(`Unknown option: ${arg}\n${usage}`);
+  }
+  if (prompt && (!live || !id)) throw new Error("--prompt requires --live INSTANCE_ID; no automatic selection for write tests");
+  if (process.platform !== "linux") throw new Error("Local validation currently supports Linux only");
+  if (Number(process.versions.node.split(".")[0]) < 24) throw new Error("Node.js 24 or newer is required");
+  console.log(`Gentle Session Bridge validation | Linux | Node ${process.version}`);
+  const passed: string[] = [];
+  const run = (name: string, argv: string[]): void => {
+    console.log(`\n==> ${name}`);
+    const result = spawnSync("npm", argv, { cwd: root, stdio: "inherit" });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(`${name} failed (${result.signal ?? result.status ?? "unknown status"})`);
+    passed.push(name);
+    console.log(`PASS: ${name}`);
+  };
+  if (install) run("Dependency installation", ["install"]);
+  run("Typecheck", ["run", "typecheck"]);
+  run("Unit and integration tests", ["test"]);
+  run("Package dry-run", ["pack", "--dry-run"]);
+  if (audit) run("Dependency audit", ["audit"]);
+  if (live) {
+    console.log("\n==> Real host smoke test");
+    await liveSmoke(id, prompt);
+    passed.push("Real host smoke test");
+  }
+  console.log(`\nPASS: ${passed.join(" | ")}`);
+  if (!live) console.log("SKIP: real host checks (use --live)");
+  if (live && !prompt) console.log("SKIP: real prompt submission (use --live INSTANCE_ID --prompt)");
+  console.log("Manual host UI rendering, permission dialogs and real abort behavior are not certified by this script.");
+}
+
+try { await main(); }
+catch (error) {
+  console.error(`\nFAIL: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+}

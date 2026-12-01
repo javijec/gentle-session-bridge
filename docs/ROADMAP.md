@@ -4,7 +4,7 @@
 2. Runtime discovery and stale-record cleanup — validated locally on Linux by the maintainer.
 3. Same-user local IPC — validated locally on Linux by the maintainer. Windows and macOS deferred.
 4. Authoritative history and streaming — validated locally on Linux by the maintainer.
-5. Prompt admission, abort, multiple clients and TUI synchronization — implemented; real Linux TUI validation pending.
+5. Prompt admission, abort, multiple clients and TUI synchronization — validated locally on Linux by the maintainer.
 6. CLI and SSH transport with reconnect.
 7. Rust client crate in Gentle Shell GPUI.
 8. Session discovery UI and workspaces.
@@ -16,3 +16,5 @@
 Gate before GPUI work: real Pi and Gentle Shell TUI sessions must pass multi-client synchronization tests, including prompts from both interfaces, active streaming, disconnect/reconnect, session switch and concurrent input. No second agent may be spawned.
 
 Development validation is local on Linux for now; CI is disabled. Each stage must pass local typechecking, unit tests, package dry-run and applicable real host smoke tests before advancing. Windows and macOS validation is deferred.
+
+Use npm run validate for cumulative automated checks; see [validation](VALIDATION.md). Real host UI and approval behavior still require manual checks.

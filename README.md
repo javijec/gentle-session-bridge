@@ -4,18 +4,18 @@ An independent Pi extension for attaching multiple clients to the same running a
 
 ## Status: stage 5 — bidirectional local control
 
-The extension publishes minimal session metadata and opens a private Unix socket per UI-enabled session. Multiple clients can negotiate protocol v1 and ping the same runtime. Stages 1–4 were validated locally on Linux by the maintainer; stage 5 awaits validation. External prompts and abort use the original host API, with explicit per-runtime opt-in. No remote SSH yet.
+The extension publishes minimal session metadata and opens a private Unix socket per UI-enabled session. Multiple clients can negotiate protocol v1 and ping the same runtime. Stages 1–5 were validated locally on Linux by the maintainer. External prompts and abort use the original host API, with explicit per-runtime opt-in. No remote SSH yet.
 
 ## Development
 
 Use Node.js 24 and npm on Linux. All development checks currently run locally; GitHub Actions CI is disabled. Windows and macOS validation is deferred.
 
 ```sh
-npm install
-npm run typecheck
-npm test
-npm pack --dry-run
+npm run validate -- --install # first run or after dependency changes
+npm run validate             # subsequent runs
 ```
+
+Optional live smoke tests against a running idle TUI: `npm run validate -- --live` or `npm run validate -- --live INSTANCE_ID --prompt` (one real model prompt; explicit opt-in). See [validation](docs/VALIDATION.md).
 
 From a local checkout, run `pi -e ./src/index.ts` or `gentle-shell -e ./src/index.ts`. For package installation, use `pi install ./` or `gentle-shell install ./` from the checkout, then start a fresh session. Run `/gentle-session-bridge` to check that the extension loaded. These are intended smoke-test commands, not a verified host integration.
 

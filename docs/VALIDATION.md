@@ -1,0 +1,33 @@
+# Local Linux validation
+
+CI is intentionally disabled. Use Node.js 24+ and npm. Run from the checkout:
+
+```sh
+npm run validate -- --install  # first use or dependency changes
+npm run validate               # normal regression run
+npm run validate -- --audit    # additionally report vulnerabilities; no automatic fixes
+```
+
+The runner stops on the first failure, returns a nonzero exit code, and reports passing steps. It runs TypeScript typechecking (including scripts), all tests/*.test.ts files, and npm pack --dry-run. Existing automated tests cover lifecycle, discovery, stale PID/socket cleanup (including a disposable child process), IPC, framing, concurrent clients, transcript, replay, compaction, prompt admission, duplicate IDs, abort and permission revocation using test fixtures. No real model request is made by the default suite.
+
+## Real host smoke test
+
+In another terminal start a fresh disposable TUI:
+```sh
+gentle-shell -e ./src/index.ts
+```
+Keep the session idle; do not enter other commands while the smoke test runs. Then:
+```sh
+npm run validate -- --live
+# or select explicitly when several sessions are open:
+npm run validate -- --live INSTANCE_ID
+```
+The script selects automatically only when exactly one active Unix session exists. It checks real discovery, two concurrent clients, equal idle snapshots, unique row IDs, subscriptions, disconnect/reconnect and that the host remains registered. It prints no conversation content.
+
+To additionally test a real prompt, explicitly enable control in the disposable TUI with /gentle-session-bridge enable, obtain its instanceId from npm run --silent sessions, and run:
+```sh
+npm run validate -- --live INSTANCE_ID --prompt
+```
+This sends one unique simple prompt to the selected agent, retries with the same ID (not a second model request), checks conflict rejection, compares live events and verifies exactly one matching user message in history and replay on reconnect. This consumes model usage and changes the conversation; use a disposable session. The script waits up to 120 seconds for completion, never automatically resends on failure and never aborts or kills the real TUI. Disable external control in the TUI afterward if no longer needed.
+
+Real TUI rendering, local TUI-to-client input, approval/modals, real busy/abort behavior and custom Gentle Shell hooks still need manual verification; mocked checks are not proof of those host behaviors. See CONTROL.md and TRANSCRIPT.md. Keep adding automated regression coverage to tests/*.test.ts in later stages. The runner does not install unless requested, update dependencies automatically, push changes, or enable CI.
