@@ -47,8 +47,8 @@ export class IpcClient {
     socket.on("close", () => this.fail(new Error("Bridge connection closed")));
   }
 
-  static async connect(instanceId: string): Promise<IpcClient> {
-    return IpcClient.fromTransport(instanceId, await openLocalTransport(instanceId));
+  static async connect(instanceId: string, timeout = TIMEOUT_MS): Promise<IpcClient> {
+    return IpcClient.fromTransport(instanceId, await openLocalTransport(instanceId), timeout);
   }
 
   static async fromTransport(instanceId: string, socket: Duplex, timeout = TIMEOUT_MS): Promise<IpcClient> {
