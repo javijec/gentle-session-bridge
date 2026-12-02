@@ -40,7 +40,7 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   registerBridge(host as unknown as ExtensionAPI, () => registry, (active) => {
     writeInstallation(describeInstallation(active.directory), locator);
   });
-  assert.deepEqual([...events.keys()], ["session_start", "session_shutdown", "agent_start", "agent_end", "message_start", "message_update", "message_end", "tool_execution_start", "tool_execution_update", "tool_execution_end", "session_tree", "session_compact", "model_select"]);
+  assert.deepEqual([...events.keys()], ["session_start", "session_shutdown", "agent_start", "agent_end", "message_start", "message_update", "message_end", "tool_execution_start", "tool_execution_update", "tool_execution_end", "session_tree", "session_compact", "model_select", "after_provider_response", "ui_prompt_start", "ui_prompt_end"]);
   const command = commands.get("gentle-session-bridge");
   assert.ok(command);
   const emit = async (name: string, event: unknown = {}) => { const handler = events.get(name); assert.ok(handler); await handler(event, ctx); };
