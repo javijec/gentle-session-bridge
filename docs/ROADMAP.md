@@ -65,3 +65,41 @@ No arbitrary Git args, checkout, commit, push, permission overrides or
 extension modal emulation are implemented. Local host approvals still apply.
 Tests cover controller behavior, private IPC state, conflicts and index
 operations; actual host execution and full platform validation are pending.
+
+
+### Stage 11E/G/H/K follow-up
+
+- Git branch listing is read-only; checkout remains a later action.
+- The Desktop command allowlist routes /model, /thinking, /name, /rename,
+  /compact, /files, /git, /git-status, /git-history, /git-diff,
+  /git-branches, /session and /help to typed operations or local UI.
+  Arbitrary slash commands and shell commands are not forwarded.
+- Usage uses the same persisted entry categories as the Pi footer (assistant,
+  tool-result, usage, compaction and branch-summary entries), including
+  cache counters and reported cost. No usage or plan values are fabricated.
+  Actual Codex quota headers and Anthropic unified utilization headers are
+  consumed via after_provider_response; stale/reset windows are removed,
+  and model changes clear the last observation. Other cooperating extensions
+  may emit `gentle-session-bridge:plan-limits:v1` with an array of
+  {provider, label, percent, resetAt?} (percent used, epoch milliseconds).
+  The observation lasts up to five minutes. No extra provider request,
+  credential disclosure or automatic account polling is performed.
+- Pi's ui_prompt_start/end events expose waiting state, kind and title only.
+  Those ordinary dialogs are visible in Desktop but must be answered in the
+  original terminal. There is no host API for submitting their replies.
+- Cooperative extensions can explicitly request a remote dialog through
+  `pi.events.emit("gentle-session-bridge:dialog:v1", payload)` where payload
+  contains kind ("confirm", "select", or "input"), title, optional message,
+  options for select, optional AbortSignal, and complete(result) callback.
+  Result is {status:"answered", value:boolean|string} or {status:"cancelled"}.
+  The requesting extension owns the decision and must treat cancellation
+  as denial/cancellation, never approval. Use local UI fallback if needed.
+  Do not send secrets through this interface. Only one dialog is pending
+  per runtime; response must match its generated ID and valid choice.
+  Requests expire after 90 seconds, cancel on shutdown or disable, and can
+  be cancelled from the original TUI with /gentle-session-bridge cancel-dialog.
+  This is not transparent interception of arbitrary third-party permissions.
+  No permission policy is bypassed.
+- Added tests for usage, quota parsing, dialog identity, invalid responses,
+  cancellation, and mocked host event registration. Full real-host and
+  cross-platform validation remains pending.
