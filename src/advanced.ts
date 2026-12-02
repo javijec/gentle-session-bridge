@@ -8,7 +8,7 @@ import { isObject, isRequestId, MAX_FRAME_BYTES } from "./protocol.ts";
 
 const exec = promisify(execFile);
 const MAX_TEXT = 12000;
-export const ACTIONS = ["state", "set_model", "set_effort", "files", "read_file", "write_file", "git_status", "git_log", "git_diff", "git_stage", "git_unstage", "rename", "compact", "launch", "dialog_answer"] as const;
+export const ACTIONS = ["state", "set_model", "set_effort", "files", "read_file", "write_file", "git_status", "git_log", "git_diff", "git_branches", "git_stage", "git_unstage", "rename", "compact", "launch", "dialog_answer"] as const;
 export type Action = typeof ACTIONS[number];
 export interface AdvancedRequest { type: "advanced"; id: string; action: Action; value?: string }
 export interface AdvancedResult { type: "advanced_result"; id: string; action: Action; ok: boolean; data?: unknown; error?: string }
@@ -139,6 +139,7 @@ async function git(root: string, action: Action, value?: string): Promise<unknow
   } else {
     args = action === "git_status" ? ["status", "--short", "--branch", "--untracked-files=normal", "--ignore-submodules=all"]
       : action === "git_log" ? ["log", "-20", "--oneline", "--no-decorate", "--no-show-signature"]
+      : action === "git_branches" ? ["branch", "--list", "--all", "--no-color", "--no-column"]
       : ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--stat", "--patch", "HEAD", "--"];
   }
   const result = await exec("git", [...base, ...args], options);
@@ -164,7 +165,7 @@ export class AdvancedControl {
   handle(req: AdvancedRequest): Promise<AdvancedResult> {
     const fail = (error: string): AdvancedResult => ({ type: "advanced_result", id: req.id, action: req.action, ok: false, error });
     const fingerprint = JSON.stringify([req.action, req.value]);
-    const read = ["state", "files", "read_file", "git_status", "git_log", "git_diff"].includes(req.action);
+    const read = ["state", "files", "read_file", "git_status", "git_log", "git_diff", "git_branches"].includes(req.action);
     if (!read) {
       const previous = this.receipts.get(req.id);
       if (previous) return previous.fingerprint === fingerprint ? previous.result : Promise.resolve(fail("Request ID conflict"));
