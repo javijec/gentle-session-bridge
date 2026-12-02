@@ -6,7 +6,7 @@ import { isObject, isRequestId, MAX_FRAME_BYTES } from "./protocol.ts";
 
 const exec = promisify(execFile);
 const MAX_TEXT = 12000;
-export const ACTIONS = ["state", "set_model", "set_effort", "files", "read_file", "git_status", "git_log", "git_diff", "rename", "launch"] as const;
+export const ACTIONS = ["state", "set_model", "set_effort", "files", "read_file", "git_status", "git_log", "git_diff", "rename", "compact", "launch"] as const;
 export type Action = typeof ACTIONS[number];
 export interface AdvancedRequest { type: "advanced"; id: string; action: Action; value?: string }
 export interface AdvancedResult { type: "advanced_result"; id: string; action: Action; ok: boolean; data?: unknown; error?: string }
@@ -18,10 +18,11 @@ export function isAdvancedRequest(v: unknown): v is AdvancedRequest {
 
 export interface ModelChoice { provider: string; id: string; name: string; reasoning: boolean }
 export interface AdvancedHost {
-  state(): { models: ModelChoice[]; model: string | null; effort: string | null; levels: string[]; commands: string[]; context: { tokens?: number; contextWindow?: number; percent?: number } | null };
+  state(): { models: ModelChoice[]; model: string | null; effort: string | null; levels: string[]; commands: string[]; context: { tokens?: number | null; contextWindow?: number; percent?: number | null } | null };
   setModel?(key: string): Promise<boolean>;
   setEffort?(level: string): void;
   rename?(name: string): void;
+  compact?(): Promise<void>;
   cwd: string;
   trusted(): boolean;
   launchAvailable(): boolean;
@@ -115,14 +116,14 @@ export class AdvancedControl {
     return result;
   }
   private async perform(req: AdvancedRequest, read: boolean): Promise<unknown> {
-    if (!this.admit()) throw new Error("External control disabled");
     const host = this.host;
     if (req.action === "state") {
       const state = host.state();
       return { ...state, models: state.models.slice(0, 150), commands: state.commands.slice(0, 100),
-        capabilities: { model: !!host.setModel, effort: !!host.setEffort, rename: !!host.rename,
+        enabled: this.admit(), capabilities: { model: !!host.setModel, effort: !!host.setEffort, rename: !!host.rename, compact: !!host.compact,
           files: host.trusted(), git: host.trusted(), launch: host.trusted() && host.launchAvailable() && !!host.launch } };
     }
+    if (!this.admit()) throw new Error("External control disabled");
     if (read) {
       if (!host.trusted()) throw new Error("Project is not trusted");
       if (req.action === "files") return projectFiles(host.cwd, req.value ?? "");
@@ -142,6 +143,9 @@ export class AdvancedControl {
         case "rename":
           if (!host.rename || !req.value?.trim() || req.value.length > 120 || /[\r\n]/.test(req.value)) throw new Error("Invalid name");
           host.rename(req.value.trim()); break;
+        case "compact":
+          if (!host.compact) throw new Error("Compaction unavailable");
+          await host.compact(); break;
         case "launch":
           if (!host.trusted() || !host.launchAvailable() || !host.launch) throw new Error("No persistent launcher");
           await host.launch(req.id); break;
