@@ -20,9 +20,11 @@ function fixture() {
     advance: (ms: number) => { now += ms; }, aborts: () => aborts };
 }
 
-test("explicit opt-in, duplicate protection, busy rejection and normal abort", () => {
+test("default control, explicit revocation, duplicate protection and normal abort", () => {
   const f = fixture();
   const req = { type: "send_prompt", id: "a", text: "hello" } as const;
+  assert.equal(f.control.isEnabled, true);
+  f.control.setEnabled(false);
   assert.equal(f.control.handle(req).code, "disabled");
   f.control.setEnabled(true);
   assert.equal(f.control.handle(req).code, "disabled");
@@ -122,6 +124,7 @@ test("revoking control prevents new prompts and aborts without changing cached r
 test("guarded desktop abort cannot cancel a later turn or dispatch twice", () => {
   const f = fixture();
   f.control.agentStarted(); f.setIdle(false);
+  f.control.setEnabled(false);
   assert.equal(f.control.handle({ type: "abort_turn", id: "off", turn: 1 }).code, "disabled");
   f.control.setEnabled(true);
   const first = { type: "abort_turn", id: "first", turn: 1 } as const;
