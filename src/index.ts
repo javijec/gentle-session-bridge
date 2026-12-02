@@ -6,6 +6,7 @@ import { IpcServer } from "./ipc-server.ts";
 import { Transcript } from "./transcript.ts";
 import { SessionControl } from "./control.ts";
 import { AdvancedControl, launchAgent } from "./advanced.ts";
+import { RemoteDialogs, sessionUsage, parsePlanLimits, type PlanLimit } from "./remote-ui.ts";
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { localDiagnostics } from "./diagnostics.ts";
@@ -26,6 +27,10 @@ export function registerBridge(
   let status: SessionStatus = "idle";
   let published = false;
   let failure: string | undefined;
+  let dialogs: RemoteDialogs | undefined;
+  let hostPrompt: { kind: string; title?: string } | null = null;
+  let planLimits: PlanLimit[] = [];
+  let planUpdatedAt = 0;
 
   function report(error: unknown, ctx: ExtensionContext): void {
     const message = error instanceof Error ? error.message : String(error);
@@ -49,6 +54,8 @@ export function registerBridge(
   }
 
   async function stop(ctx: ExtensionContext): Promise<void> {
+    dialogs?.cancel(); dialogs = undefined;
+    hostPrompt = null; planLimits = []; planUpdatedAt = 0;
     const oldServer = server;
     const oldRegistry = registry;
     const oldLife = lifecycle;
@@ -105,7 +112,10 @@ export function registerBridge(
           return mapped !== null && ((level !== "xhigh" && level !== "max") || mapped !== undefined);
         });
       };
+      const currentDialogs = new RemoteDialogs(() => control.isEnabled);
+      dialogs = currentDialogs;
       const advanced = new AdvancedControl({
+        answerDialog: value => currentDialogs.answer(value),
         cwd: ctx.cwd,
         trusted: () => typeof ctx.isProjectTrusted === "function" && ctx.isProjectTrusted(),
         launchAvailable: () => executable("tmux") && executable("gentle-shell"),
@@ -117,6 +127,10 @@ export function registerBridge(
           levels: levels(),
           commands: typeof pi.getCommands === "function" ? pi.getCommands().map(c => c.name) : [],
           context: typeof ctx.getContextUsage === "function" ? ctx.getContextUsage() ?? null : null,
+          usage: typeof ctx.sessionManager.getEntries === "function" ? sessionUsage(ctx.sessionManager.getEntries()) : null,
+          planLimits: Date.now() - planUpdatedAt <= 300000 ? planLimits : [],
+          dialog: currentDialogs.pending,
+          hostPrompt,
         }),
         ...(typeof pi.setModel === "function" ? { setModel: async (key: string) => {
           const model = models().find(m => `${m.provider}/${m.id}` === key);
@@ -161,6 +175,15 @@ export function registerBridge(
   pi.on("session_tree", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch()); });
   pi.on("session_compact", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch(), true, true); });
   pi.on("model_select", (event, ctx) => publish(ctx, event.model));
+  pi.on("ui_prompt_start", (event) => { hostPrompt = { kind: event.kind, title: event.title?.slice(0, 160) }; });
+  pi.on("ui_prompt_end", () => { hostPrompt = null; });
+  // Only explicitly cooperating extensions can delegate a dialog. Ordinary
+  // host prompts are observed, not intercepted or answered by the bridge.
+  pi.events?.on("gentle-session-bridge:dialog:v1", value => {
+    if (dialogs) dialogs.request(value);
+    else if (typeof value === "object" && value !== null && "complete" in value && typeof value.complete === "function") value.complete({ status: "cancelled" });
+  });
+  pi.events?.on("gentle-session-bridge:plan-limits:v1", value => { if (server) { planLimits = parsePlanLimits(value); planUpdatedAt = Date.now(); } });
 
   pi.registerCommand("gentle-session-bridge", {
     description: "Show bridge status, diagnostics or enable/disable/reset external control",
@@ -171,9 +194,11 @@ export function registerBridge(
       if (action === "enable" || action === "disable") {
         if (!control) { ctx.ui.notify("Gentle Session Bridge: control unavailable", "warning"); return; }
         control.setEnabled(action === "enable");
+        if (action === "disable") dialogs?.cancel();
         ctx.ui.notify(`Gentle Session Bridge: external control ${control.isEnabled ? "enabled" : "disabled"}`, "info");
         return;
       }
+      if (action === "cancel-dialog") { dialogs?.cancel(); return; }
       if (action === "reset-control") {
         const cleared = control?.clearUnconfirmed();
         ctx.ui.notify(cleared ? "Gentle Session Bridge: unconfirmed dispatch cleared" : "Gentle Session Bridge: no safe dispatch reset available", cleared ? "info" : "warning");
@@ -190,7 +215,7 @@ export function registerBridge(
         } catch (error) { report(error, ctx); }
         return;
       }
-      if (action) { ctx.ui.notify("Usage: /gentle-session-bridge [enable|disable|reset-control|diagnose]", "warning"); return; }
+      if (action) { ctx.ui.notify("Usage: /gentle-session-bridge [enable|disable|cancel-dialog|reset-control|diagnose]", "warning"); return; }
       const state = published && server ? `active; discovery enabled; external control ${server.control?.isEnabled ? "enabled" : "disabled"}; transport ${server.transport}` : "inactive; discovery unavailable; transport disabled";
       ctx.ui.notify(`Gentle Session Bridge: ${state}; protocol v${PROTOCOL_VERSION}`, "info");
     },
