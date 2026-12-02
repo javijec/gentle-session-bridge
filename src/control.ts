@@ -92,7 +92,7 @@ export class SessionControl {
         } else if (request.type === "abort_turn" && (!this.working || request.turn !== this.turn)) {
           receipt = result("stale_turn");
         } else if (this.stopping) {
-          receipt = result("already_stopping");
+          receipt = result(request.type === "abort_turn" ? "already_stopping" : "busy");
         } else if (this.dispatching || (this.dispatchedAt !== undefined && this.host.isIdle())) {
           receipt = result(this.isDispatchUncertain ? "dispatch_uncertain" : "busy");
         } else if (this.host.isIdle()) receipt = result("idle");
