@@ -96,7 +96,7 @@ async function readProjectBytes(root: string, path: string) {
 async function projectRead(root: string, path: string): Promise<unknown> {
   const { bytes } = await readProjectBytes(root, path);
   const truncated = bytes.length > MAX_TEXT;
-  const text = truncated ? bounded(bytes.toString("utf8")) : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const text = truncated ? bounded(bytes.toString("utf8")) : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   return { path, text, truncated, revision: truncated ? null : digest(bytes) };
 }
 
@@ -174,7 +174,11 @@ export class AdvancedControl {
     const result = this.perform(req, read).then(data => {
       const response: AdvancedResult = { type: "advanced_result", id: req.id, action: req.action, ok: true, data };
       return Buffer.byteLength(JSON.stringify(response)) <= MAX_FRAME_BYTES ? response : fail("Response too large");
-    }).catch(() => fail("Operation refused or failed on the original host")).finally(() => { if (read) this.activeReads--; });
+    }).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : "";
+      const known = ["File changed", "Project is not trusted", "External control disabled", "Agent busy or control disabled", "Model unavailable", "Effort unavailable", "No persistent launcher", "Workspace must be the repository root", "Symbolic links are not supported"];
+      return fail(known.includes(message) ? message : "Operation refused or failed on the original host");
+    }).finally(() => { if (read) this.activeReads--; });
     if (!read) this.receipts.set(req.id, { fingerprint, result });
     return result;
   }
@@ -217,7 +221,7 @@ export class AdvancedControl {
           await host.compact(); break;
         case "launch":
           if (!host.trusted() || !host.launchAvailable() || !host.launch) throw new Error("No persistent launcher");
-          await host.launch(req.id); break;
+          await host.launch(req.id); return { accepted: true, session: "gentle-" + req.id };
         default: throw new Error("Unsupported action");
       }
       return { accepted: true };
