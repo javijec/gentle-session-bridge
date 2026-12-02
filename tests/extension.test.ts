@@ -203,7 +203,7 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   assert.equal(registry.list()[0]?.sessionId, "second");
   assert.notEqual(registry.list()[0]?.instanceId, first.instanceId);
   const second = await IpcClient.connect(registry.list()[0]!.instanceId);
-  try { assert.equal((await second.sendPrompt("new session", "new")).code, "dispatched"); assert.deepEqual(prompts, ["from cli", "new"]); } finally { second.close(); }
+  try { assert.equal((await second.sendPrompt("new session", "new")).code, "dispatched"); assert.deepEqual(prompts, ["from cli", "new session"]); } finally { second.close(); }
   await emit("session_shutdown");
   await command("", ctx);
   await command("", { ...ctx, hasUI: false });
