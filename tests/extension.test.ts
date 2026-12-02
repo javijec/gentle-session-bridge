@@ -116,12 +116,12 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   assert.deepEqual(prompts, []);
 
   const received: string[] = [];
-  const desktopSend = async (id: string, text: string): Promise<Record<string, unknown>> => {
-    const child = spawn(process.execPath, ["--experimental-strip-types", cli, "desktop-prompt", first.instanceId],
+  const desktopSend = async (id: string, text: string | number): Promise<Record<string, unknown>> => {
+    const child = spawn(process.execPath, ["--experimental-strip-types", cli, typeof text === "number" ? "desktop-abort" : "desktop-prompt", first.instanceId],
       { env, stdio: ["pipe", "pipe", "inherit"] });
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
-    child.stdin.end(JSON.stringify({ version: 1, type: "send_prompt", id, text }));
+    child.stdin.end(JSON.stringify(typeof text === "number" ? { version: 1, type: "abort_turn", id, turn: text } : { version: 1, type: "send_prompt", id, text }));
     const timer = setTimeout(() => child.kill(), 15000);
     try {
       const [code] = await once(child, "close");
@@ -130,7 +130,7 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
       assert.equal(result.version, 1);
       assert.equal(result.instanceId, first.instanceId);
       assert.equal(result.id, id);
-      assert.equal(result.action, "send_prompt");
+      assert.equal(result.action, typeof text === "number" ? "abort_turn" : "send_prompt");
       return result;
     } finally { clearTimeout(timer); }
   };
@@ -144,7 +144,10 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   assert.ok(await client.subscribe(initial.seq, (event) => received.push(event.kind)));
   idle = false;
   await emit("agent_start");
-  assert.equal((await client.abort("abort-1")).code, "abort_requested");
+  assert.equal((await desktopSend("wrong-turn", 2)).code, "stale_turn");
+  assert.equal((await desktopSend("abort-1", 1)).code, "abort_requested");
+  assert.equal((await desktopSend("abort-1", 1)).code, "abort_requested");
+  assert.equal((await desktopSend("abort-2", 1)).code, "already_stopping");
   assert.equal(aborted, 1);
   assert.equal(registry.list()[0]?.status, "working");
   await emit("model_select", { model: { provider: "new", id: "model" } });
