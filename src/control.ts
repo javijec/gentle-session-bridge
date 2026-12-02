@@ -34,6 +34,7 @@ export class SessionControl {
   private turn = 0;
   private stopping = false;
   private dispatching = false;
+  private advancedBusy = false;
   private dispatchedAt: number | undefined;
   // A loaded bridge authorizes its private same-user clients by default.
   // The local operator may revoke control for this runtime at any time.
@@ -47,6 +48,11 @@ export class SessionControl {
 
   setEnabled(enabled: boolean): void { if (!this.closed) this.enabled = enabled; }
   get isEnabled(): boolean { return this.enabled && !this.closed; }
+  reserveAdvanced(): (() => void) | undefined {
+    if (!this.isEnabled || this.working || this.dispatching || this.advancedBusy || this.dispatchedAt !== undefined || !this.host.isIdle() || this.host.hasPendingMessages()) return undefined;
+    this.advancedBusy = true;
+    return () => { this.advancedBusy = false; };
+  }
   get isDispatchUncertain(): boolean {
     return this.dispatchedAt !== undefined && this.now() - this.dispatchedAt >= DISPATCH_GRACE_MS;
   }
@@ -55,7 +61,7 @@ export class SessionControl {
   close(): void { this.closed = true; this.enabled = false; }
   /** Explicit local operator recovery after an intercepted/unconfirmed dispatch. */
   clearUnconfirmed(): boolean {
-    if (this.closed || this.working || this.dispatching || !this.isDispatchUncertain ||
+    if (this.closed || this.working || this.dispatching || this.advancedBusy || !this.isDispatchUncertain ||
         !this.host.isIdle() || this.host.hasPendingMessages()) return false;
     this.dispatchedAt = undefined;
     return true;
@@ -76,6 +82,7 @@ export class SessionControl {
     if (this.receipts.size >= MAX_RECEIPTS) return result("receipt_limit");
     let receipt: ControlReceipt;
     if (!this.isEnabled) receipt = result("disabled");
+    else if (this.advancedBusy) receipt = result("busy");
     else {
       try {
         if (request.type === "send_prompt") {
