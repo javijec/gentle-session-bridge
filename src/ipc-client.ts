@@ -149,7 +149,7 @@ export class IpcClient {
       }
       rows.push(item.row as unknown as HistoryRow);
     }
-    return { seq: header.seq, rows, status: header.status };
+    return { seq: header.seq, rows, status: header.status, ...(isCursor(header.turn) && header.turn > 0 ? { turn: header.turn } : {}) };
   }
 
   async subscribe(after: number, handler: (event: BridgeEvent) => void): Promise<boolean> {
