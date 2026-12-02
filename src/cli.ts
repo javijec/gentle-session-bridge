@@ -11,6 +11,7 @@ import { localDiagnostics } from "./diagnostics.ts";
 import { watchSession, type Connector } from "./watch.ts";
 import { desktopList, desktopAttach } from "./desktop.ts";
 import { desktopWatch } from "./desktop-watch.ts";
+import { desktopPrompt } from "./desktop-prompt.ts";
 
 async function watch(connect: Connector, instanceId: string, resume: number | undefined, remote: boolean): Promise<void> {
   await watchSession(connect, instanceId, resume, {
@@ -38,6 +39,10 @@ async function main(): Promise<void> {
   const [command, instanceId, ...extra] = args;
   if (!ssh && command === "desktop-list" && !instanceId && extra.length === 0) {
     desktopList();
+    return;
+  }
+  if (!ssh && command === "desktop-prompt" && instanceId && extra.length === 0) {
+    await desktopPrompt(instanceId);
     return;
   }
   if (!ssh && command === "desktop-watch" && instanceId && extra.length === 0) {
