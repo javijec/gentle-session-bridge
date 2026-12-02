@@ -35,7 +35,9 @@ export class SessionControl {
   private stopping = false;
   private dispatching = false;
   private dispatchedAt: number | undefined;
-  private enabled = false;
+  // A loaded bridge authorizes its private same-user clients by default.
+  // The local operator may revoke control for this runtime at any time.
+  private enabled = true;
   private closed = false;
 
   constructor(host: ControlHost, now = () => performance.now()) {
