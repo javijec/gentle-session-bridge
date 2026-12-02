@@ -105,3 +105,7 @@ updated CLI by opening a new Gentle Shell session and use the GPUI
 feat/09a-external-chat-stream branch. Older desktop-list and desktop-attach
 commands are unchanged. The extension lifecycle test covers read-only watch,
 event order, history reset and detach on Linux.
+
+## Stage 9D — desktop prompt
+
+The desktop invokes desktop-prompt INSTANCE_ID on the same host as the runtime, with the registered registry environment. Stdin receives exactly one UTF-8 JSON object followed by EOF, with version=1, type=send_prompt, id (1–64 safe ASCII characters) and text. Maximum prompt size is 16 KiB; leading slash/bang commands, NUL and blank text are rejected. Prompts never appear in process arguments. The helper does not enable control, abort, start another agent or retry requests. The original runtime must authorize external control using /gentle-session-bridge enable. Its existing busy/receipt policy remains authoritative. Stdout returns one JSON control_result with the original request ID, action, ok and code plus version=1 and instanceId. A missing receipt is ambiguous; inspect the original terminal before another submission. Tests cover opt-in, malformed input, same-ID replay and a single dispatch. Run npm run validate and npm run build on the updated checkout.
