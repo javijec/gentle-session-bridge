@@ -58,6 +58,9 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   const client = await IpcClient.connect(first.instanceId);
   t.after(() => client.close());
   assert.ok(await client.ping());
+  const capabilities = await client.advanced({ type: "advanced", id: "caps", action: "state" });
+  assert.equal(capabilities.ok, true);
+  assert.equal((capabilities.data as { model: string }).model, "provider/model");
 
   // The desktop process uses the actual registry, even when its XDG
   // environment differs. It attaches to the existing runtime, read-only.
