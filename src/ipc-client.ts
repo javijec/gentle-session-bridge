@@ -4,6 +4,7 @@ import { encodeFrame, FrameDecoder, isObject, isCursor, isRequestId, PROTOCOL_VE
 import { openLocalTransport } from "./local-transport.ts";
 import type { BridgeEvent, HistoryRow, Snapshot } from "./transcript.ts";
 import { validPrompt, type ControlRequest, type ControlReceipt } from "./control.ts";
+import { isAdvancedRequest, type AdvancedRequest, type AdvancedResult } from "./advanced.ts";
 
 const TIMEOUT_MS = 5000;
 
@@ -116,6 +117,17 @@ export class IpcClient {
   abortTurn(turn: number, id = randomUUID() as string): Promise<ControlReceipt> {
     if (!isCursor(turn) || turn === 0) return Promise.reject(new Error("Invalid turn"));
     return this.controlRequest({ type: "abort_turn", id, turn });
+  }
+
+  async advanced(request: AdvancedRequest): Promise<AdvancedResult> {
+    if (!isAdvancedRequest(request)) throw new Error("Invalid advanced request");
+    const response = await this.exchange(request);
+    if (!isObject(response) || response.type !== "advanced_result" || response.id !== request.id ||
+        response.action !== request.action || typeof response.ok !== "boolean" ||
+        (!response.ok && typeof response.error !== "string")) {
+      this.close(); throw new Error("Invalid advanced receipt");
+    }
+    return response as unknown as AdvancedResult;
   }
 
   async history(limits?: { maxRows: number; maxBytes: number }): Promise<Snapshot> {
