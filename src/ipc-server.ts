@@ -129,7 +129,7 @@ export class IpcServer {
           } else if (value.type === "snapshot") {
             unsubscribe?.(); unsubscribe = undefined;
             snapshot = this.transcript.snapshot();
-            send({ type: "snapshot_ok", id, seq: snapshot.seq, count: snapshot.rows.length, status: snapshot.status });
+            send({ type: "snapshot_ok", id, seq: snapshot.seq, count: snapshot.rows.length, status: snapshot.status, ...(snapshot.turn !== undefined ? { turn: snapshot.turn } : {}) });
           } else if (value.type === "history_item" && isCursor(value.index) && snapshot && value.index < snapshot.rows.length) {
             send({ type: "history_item_ok", id, index: value.index, row: snapshot.rows[value.index] });
           } else if (value.type === "subscribe" && isCursor(value.after)) {
