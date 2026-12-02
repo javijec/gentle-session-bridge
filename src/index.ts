@@ -6,7 +6,7 @@ import { IpcServer } from "./ipc-server.ts";
 import { Transcript } from "./transcript.ts";
 import { SessionControl } from "./control.ts";
 import { AdvancedControl, launchAgent } from "./advanced.ts";
-import { RemoteDialogs, sessionUsage, parsePlanLimits, type PlanLimit } from "./remote-ui.ts";
+import { RemoteDialogs, sessionUsage, parsePlanLimits, providerLimits, type PlanLimit } from "./remote-ui.ts";
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { localDiagnostics } from "./diagnostics.ts";
@@ -174,7 +174,15 @@ export function registerBridge(
   pi.on("tool_execution_end", (event) => { server?.transcript.tool("end", event); });
   pi.on("session_tree", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch()); });
   pi.on("session_compact", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch(), true, true); });
-  pi.on("model_select", (event, ctx) => publish(ctx, event.model));
+  pi.on("model_select", (event, ctx) => {
+    planLimits = []; planUpdatedAt = 0;
+    publish(ctx, event.model);
+  });
+  pi.on("after_provider_response", (event, ctx) => {
+    if (!server || !ctx.model) return;
+    const limits = providerLimits(ctx.model.provider, event.headers);
+    if (limits.length) { planLimits = limits; planUpdatedAt = Date.now(); }
+  });
   pi.on("ui_prompt_start", (event) => { hostPrompt = { kind: event.kind, title: event.title?.slice(0, 160) }; });
   pi.on("ui_prompt_end", () => { hostPrompt = null; });
   // Only explicitly cooperating extensions can delegate a dialog. Ordinary
