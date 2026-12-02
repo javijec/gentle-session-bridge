@@ -54,7 +54,8 @@ export function registerBridge(
   }
 
   async function stop(ctx: ExtensionContext): Promise<void> {
-    dialogs?.cancel(); dialogs = undefined;
+    const oldDialogs = dialogs; dialogs = undefined;
+    server?.control?.close(); oldDialogs?.cancel();
     hostPrompt = null; planLimits = []; planUpdatedAt = 0;
     const oldServer = server;
     const oldRegistry = registry;
@@ -90,7 +91,7 @@ export function registerBridge(
       status = "idle";
       const transcript = new Transcript(lifecycle.instanceId, ctx.sessionManager.getBranch());
       const control = new SessionControl({
-        isIdle: () => ctx.isIdle(),
+        isIdle: () => ctx.isIdle() && !hostPrompt && !dialogs?.pending,
         hasPendingMessages: () => ctx.hasPendingMessages(),
         sendPrompt: (text) => {
           // Host versions may return void or a promise. Report asynchronous rejection
@@ -128,7 +129,7 @@ export function registerBridge(
           commands: typeof pi.getCommands === "function" ? pi.getCommands().map(c => c.name) : [],
           context: typeof ctx.getContextUsage === "function" ? ctx.getContextUsage() ?? null : null,
           usage: typeof ctx.sessionManager.getEntries === "function" ? sessionUsage(ctx.sessionManager.getEntries()) : null,
-          planLimits: Date.now() - planUpdatedAt <= 300000 ? planLimits : [],
+          planLimits: Date.now() - planUpdatedAt <= 300000 ? planLimits.filter(limit => limit.resetAt === undefined || limit.resetAt > Date.now()) : [],
           dialog: currentDialogs.pending,
           hostPrompt,
         }),
