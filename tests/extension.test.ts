@@ -90,7 +90,7 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   const initial = await client.history();
   assert.equal(initial.rows.length, 0);
 
-  // Start an independent read-only desktop stream while control is disabled.
+  // A read-only desktop stream never sends prompts even when control is enabled.
   const watcher = spawn(process.execPath,
     ["--experimental-strip-types", cli, "desktop-watch-live", first.instanceId],
     { env, stdio: ["pipe", "pipe", "inherit"] });
@@ -135,9 +135,7 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
       return result;
     } finally { clearTimeout(timer); }
   };
-  assert.equal((await desktopSend("before-enable", "from cli")).code, "disabled");
-  assert.deepEqual(prompts, []);
-  await command("enable", ctx);
+  // No enable command is needed for the first prompt.
   assert.equal((await desktopSend("prompt-1", "from cli")).code, "dispatched");
   assert.equal((await desktopSend("prompt-1", "from cli")).code, "dispatched");
   assert.deepEqual(prompts, ["from cli"]);
@@ -189,6 +187,9 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   assert.equal(registry.list()[0]?.instanceId, first.instanceId);
   assert.deepEqual(prompts, ["from cli"]);
 
+  await command("disable", ctx);
+  assert.equal((await desktopSend("after-disable", "blocked")).code, "disabled");
+  assert.deepEqual(prompts, ["from cli"]);
   await command("", ctx);
   await emit("session_shutdown");
   assert.deepEqual(registry.list(), []);
@@ -199,13 +200,13 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   assert.equal(registry.list()[0]?.sessionId, "second");
   assert.notEqual(registry.list()[0]?.instanceId, first.instanceId);
   const second = await IpcClient.connect(registry.list()[0]!.instanceId);
-  try { assert.equal((await second.sendPrompt("new session", "new")).code, "disabled"); } finally { second.close(); }
+  try { assert.equal((await second.sendPrompt("new session", "new")).code, "dispatched"); assert.deepEqual(prompts, ["from cli", "new"]); } finally { second.close(); }
   await emit("session_shutdown");
   await command("", ctx);
   await command("", { ...ctx, hasUI: false });
   assert.deepEqual(notices, [
-    "Gentle Session Bridge: external control enabled",
-    "Gentle Session Bridge: active; discovery enabled; transport unix; protocol v1",
+    "Gentle Session Bridge: external control disabled",
+    "Gentle Session Bridge: active; discovery enabled; external control disabled; transport unix; protocol v1",
     "Gentle Session Bridge: inactive; discovery unavailable; transport disabled; protocol v1",
   ]);
 });
