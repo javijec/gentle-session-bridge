@@ -38,7 +38,7 @@ export function eventFrame(instanceId: string, event: BridgeEvent): string {
   return desktopFrame(instanceId, { type: "event", seq: event.seq, kind: event.kind, data: event.data });
 }
 
-export async function desktopWatch(instanceId: string): Promise<void> {
+export async function desktopWatch(instanceId: string, live = false): Promise<void> {
   const registry = new SessionRegistry(process.env.GENTLE_BRIDGE_DESKTOP_REGISTRY);
   const record = registry.list().find(row => row.instanceId === instanceId && row.transport);
   if (!record || record.processState !== "running") throw new Error("No running watchable session");
@@ -67,6 +67,11 @@ export async function desktopWatch(instanceId: string): Promise<void> {
   try {
     await watchSession(id => IpcClient.connect(id), instanceId, undefined, {
       snapshot: snapshot => writeSnapshot(instanceId, snapshot, write),
+      ...(live ? { heartbeat: () => {
+        if (abort.signal.aborted) return;
+        if (output.writableLength > MAX_QUEUE) throw new Error("Desktop transcript reader too slow");
+        output.write(desktopFrame(instanceId, { type: "heartbeat" }));
+      } } : {}),
       event: event => {
         if (abort.signal.aborted) return;
         if (output.writableLength > MAX_QUEUE) throw new Error("Desktop transcript reader too slow");
