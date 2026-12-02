@@ -49,6 +49,10 @@ async function main(): Promise<void> {
     await desktopPrompt(instanceId);
     return;
   }
+  if (!ssh && command === "desktop-watch-live" && instanceId && extra.length === 0) {
+    await desktopWatch(instanceId, true);
+    return;
+  }
   if (!ssh && command === "desktop-watch" && instanceId && extra.length === 0) {
     await desktopWatch(instanceId);
     return;
