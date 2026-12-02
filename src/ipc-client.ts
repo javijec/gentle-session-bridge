@@ -97,7 +97,7 @@ export class IpcClient {
     const response = await this.exchange(request);
     if (!isObject(response) || response.type !== "control_result" || response.id !== request.id ||
         response.action !== request.type || typeof response.ok !== "boolean" || typeof response.code !== "string" ||
-        !["dispatched", "abort_requested", "busy", "idle", "disabled", "invalid_prompt", "id_conflict", "receipt_limit", "host_error", "dispatch_uncertain"].includes(response.code) ||
+        !["dispatched", "abort_requested", "busy", "idle", "disabled", "invalid_prompt", "id_conflict", "receipt_limit", "host_error", "dispatch_uncertain", "stale_turn", "already_stopping"].includes(response.code) ||
         response.ok !== (response.code === (request.type === "send_prompt" ? "dispatched" : "abort_requested"))) {
       this.close(); throw new Error("Invalid control receipt");
     }
@@ -111,6 +111,11 @@ export class IpcClient {
 
   abort(id = randomUUID() as string): Promise<ControlReceipt> {
     return this.controlRequest({ type: "abort", id });
+  }
+
+  abortTurn(turn: number, id = randomUUID() as string): Promise<ControlReceipt> {
+    if (!isCursor(turn) || turn === 0) return Promise.reject(new Error("Invalid turn"));
+    return this.controlRequest({ type: "abort_turn", id, turn });
   }
 
   async history(limits?: { maxRows: number; maxBytes: number }): Promise<Snapshot> {
