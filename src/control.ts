@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
-import { isRequestId } from "./protocol.ts";
+import { isCursor, isRequestId } from "./protocol.ts";
 
 export const MAX_PROMPT_BYTES = 16 * 1024;
 export const CONTROL_TTL_MS = 10 * 60 * 1000;
 const MAX_RECEIPTS = 2048;
 const DISPATCH_GRACE_MS = 30000;
 
-export type ControlRequest = { type: "send_prompt"; id: string; text: string } | { type: "abort"; id: string };
-export type ControlCode = "dispatched" | "abort_requested" | "busy" | "idle" | "disabled" | "invalid_prompt" | "id_conflict" | "receipt_limit" | "host_error" | "dispatch_uncertain";
+export type ControlRequest = { type: "send_prompt"; id: string; text: string } | { type: "abort"; id: string } | { type: "abort_turn"; id: string; turn: number };
+export type ControlCode = "dispatched" | "abort_requested" | "busy" | "idle" | "disabled" | "invalid_prompt" | "id_conflict" | "receipt_limit" | "host_error" | "dispatch_uncertain" | "stale_turn" | "already_stopping";
 export interface ControlReceipt { type: "control_result"; id: string; action: ControlRequest["type"]; ok: boolean; code: ControlCode }
 export interface ControlHost {
   isIdle(): boolean;
@@ -17,7 +17,7 @@ export interface ControlHost {
 }
 
 export function isControlRequest(value: Record<string, unknown>): value is Record<string, unknown> & ControlRequest {
-  return isRequestId(value.id) && (value.type === "abort" || (value.type === "send_prompt" && typeof value.text === "string"));
+  return isRequestId(value.id) && (value.type === "abort" || (value.type === "abort_turn" && isCursor(value.turn) && value.turn > 0) || (value.type === "send_prompt" && typeof value.text === "string"));
 }
 
 export function validPrompt(text: string): boolean {
@@ -31,6 +31,8 @@ export class SessionControl {
   private readonly now: () => number;
   private readonly receipts = new Map<string, { fingerprint: string; at: number; receipt: ControlReceipt }>();
   private working = false;
+  private turn = 0;
+  private stopping = false;
   private dispatching = false;
   private dispatchedAt: number | undefined;
   private enabled = false;
@@ -46,8 +48,8 @@ export class SessionControl {
   get isDispatchUncertain(): boolean {
     return this.dispatchedAt !== undefined && this.now() - this.dispatchedAt >= DISPATCH_GRACE_MS;
   }
-  agentStarted(): void { this.working = true; this.dispatchedAt = undefined; }
-  agentEnded(): void { this.working = false; this.dispatchedAt = undefined; }
+  agentStarted(): void { this.working = true; this.turn++; this.stopping = false; this.dispatchedAt = undefined; }
+  agentEnded(): void { this.working = false; this.stopping = false; this.dispatchedAt = undefined; }
   close(): void { this.closed = true; this.enabled = false; }
   /** Explicit local operator recovery after an intercepted/unconfirmed dispatch. */
   clearUnconfirmed(): boolean {
@@ -66,7 +68,7 @@ export class SessionControl {
     for (const [id, saved] of this.receipts) {
       if (now - saved.at >= CONTROL_TTL_MS) this.receipts.delete(id);
     }
-    const fingerprint = createHash("sha256").update(JSON.stringify(request.type === "send_prompt" ? [request.type, request.text] : [request.type])).digest("hex");
+    const fingerprint = createHash("sha256").update(JSON.stringify(request.type === "send_prompt" ? [request.type, request.text] : request.type === "abort_turn" ? [request.type, request.turn] : [request.type])).digest("hex");
     const saved = this.receipts.get(request.id);
     if (saved) return saved.fingerprint === fingerprint ? saved.receipt : result("id_conflict");
     if (this.receipts.size >= MAX_RECEIPTS) return result("receipt_limit");
@@ -87,10 +89,15 @@ export class SessionControl {
             catch { receipt = result("host_error"); }
             finally { this.dispatching = false; }
           }
+        } else if (request.type === "abort_turn" && (!this.working || request.turn !== this.turn)) {
+          receipt = result("stale_turn");
+        } else if (this.stopping) {
+          receipt = result("already_stopping");
         } else if (this.dispatching || (this.dispatchedAt !== undefined && this.host.isIdle())) {
           receipt = result(this.isDispatchUncertain ? "dispatch_uncertain" : "busy");
         } else if (this.host.isIdle()) receipt = result("idle");
         else {
+          this.stopping = true;
           this.host.abort();
           receipt = result("abort_requested");
         }
