@@ -85,7 +85,7 @@ export function registerBridge(
         },
         abort: () => { ctx.abort(); },
       });
-      // External mutation is a separate, explicit opt-in for each runtime.
+      // Control starts enabled; the original TUI can revoke it for this runtime.
       server = await IpcServer.start(lifecycle.instanceId, (error) => report(error, ctx), transcript, control);
       publish(ctx);
       if (!published) { await stop(ctx); return; }
@@ -141,7 +141,7 @@ export function registerBridge(
         return;
       }
       if (action) { ctx.ui.notify("Usage: /gentle-session-bridge [enable|disable|reset-control|diagnose]", "warning"); return; }
-      const state = published && server ? `active; discovery enabled; transport ${server.transport}` : "inactive; discovery unavailable; transport disabled";
+      const state = published && server ? `active; discovery enabled; external control ${server.control?.isEnabled ? "enabled" : "disabled"}; transport ${server.transport}` : "inactive; discovery unavailable; transport disabled";
       ctx.ui.notify(`Gentle Session Bridge: ${state}; protocol v${PROTOCOL_VERSION}`, "info");
     },
   });
