@@ -41,6 +41,10 @@ async function main(): Promise<void> {
     desktopList();
     return;
   }
+  if (!ssh && command === "desktop-abort" && instanceId && extra.length === 0) {
+    await desktopPrompt(instanceId, true);
+    return;
+  }
   if (!ssh && command === "desktop-prompt" && instanceId && extra.length === 0) {
     await desktopPrompt(instanceId);
     return;
