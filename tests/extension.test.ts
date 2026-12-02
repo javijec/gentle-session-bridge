@@ -116,9 +116,31 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   assert.deepEqual(prompts, []);
 
   const received: string[] = [];
-  assert.equal((await client.sendPrompt("from cli", "before-enable")).code, "disabled");
+  const desktopSend = async (id: string, text: string) => {
+    const processChild = spawn(process.execPath,
+      ["--experimental-strip-types", cli, "desktop-send", first.instanceId],
+      { env, stdio: ["pipe", "pipe", "inherit"] });
+    const chunks: Buffer[] = [];
+    processChild.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    const done = once(processChild, "close", { signal: AbortSignal.timeout(10000) });
+    processChild.stdin.end(JSON.stringify({ version: 1, id, text }));
+    try {
+      const [code] = await done;
+      assert.equal(code, 0);
+      const receipt = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      assert.equal(receipt.version, 1);
+      assert.equal(receipt.instanceId, first.instanceId);
+      assert.equal(receipt.id, id);
+      return receipt;
+    } finally { if (processChild.exitCode === null) processChild.kill(); }
+  };
+  assert.equal((await desktopSend("before-enable", "from cli")).code, "disabled");
+  assert.deepEqual(prompts, []);
   await command("enable", ctx);
-  assert.equal((await client.sendPrompt("from cli", "prompt-1")).code, "dispatched");
+  assert.equal((await desktopSend("prompt-1", "from cli")).code, "dispatched");
+  assert.equal((await desktopSend("prompt-1", "from cli")).code, "dispatched");
+  assert.equal((await desktopSend("prompt-1", "different")).code, "id_conflict");
+  assert.equal((await desktopSend("prompt-2", "second turn")).code, "busy");
   assert.deepEqual(prompts, ["from cli"]);
   assert.equal((await client.history()).rows.length, 0);
   assert.ok(await client.subscribe(initial.seq, (event) => received.push(event.kind)));
