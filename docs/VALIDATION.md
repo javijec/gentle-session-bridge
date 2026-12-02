@@ -24,7 +24,7 @@ npm run validate -- --live INSTANCE_ID
 ```
 The script selects automatically only when exactly one non-suspended Unix session exists. Suspended sessions remain listed, are explicitly skipped and are never killed, resumed or deleted by the runner. Multiple non-suspended sessions still require an instance ID; choosing a suspended ID returns an explicit error. It checks real discovery, two concurrent clients, equal idle snapshots, unique row IDs, subscriptions, disconnect/reconnect and that the host remains registered. It prints no conversation content.
 
-To additionally test a real prompt, explicitly enable control in the disposable TUI with /gentle-session-bridge enable, obtain its instanceId from npm run --silent sessions, and run:
+To additionally test a real prompt, use a disposable TUI with control enabled (the default), obtain its instanceId from npm run --silent sessions, and run:
 ```sh
 npm run validate -- --live INSTANCE_ID --prompt
 ```
