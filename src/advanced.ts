@@ -8,7 +8,7 @@ import { isObject, isRequestId, MAX_FRAME_BYTES } from "./protocol.ts";
 
 const exec = promisify(execFile);
 const MAX_TEXT = 12000;
-export const ACTIONS = ["state", "set_model", "set_effort", "files", "read_file", "write_file", "git_status", "git_log", "git_diff", "git_stage", "git_unstage", "rename", "compact", "launch"] as const;
+export const ACTIONS = ["state", "set_model", "set_effort", "files", "read_file", "write_file", "git_status", "git_log", "git_diff", "git_stage", "git_unstage", "rename", "compact", "launch", "dialog_answer"] as const;
 export type Action = typeof ACTIONS[number];
 export interface AdvancedRequest { type: "advanced"; id: string; action: Action; value?: string }
 export interface AdvancedResult { type: "advanced_result"; id: string; action: Action; ok: boolean; data?: unknown; error?: string }
@@ -20,7 +20,8 @@ export function isAdvancedRequest(v: unknown): v is AdvancedRequest {
 
 export interface ModelChoice { provider: string; id: string; name: string; reasoning: boolean }
 export interface AdvancedHost {
-  state(): { models: ModelChoice[]; model: string | null; effort: string | null; levels: string[]; commands: string[]; context: { tokens?: number | null; contextWindow?: number; percent?: number | null } | null };
+  state(): { models: ModelChoice[]; model: string | null; effort: string | null; levels: string[]; commands: string[]; context: { tokens?: number | null; contextWindow?: number; percent?: number | null } | null; usage?: import("./remote-ui.ts").UsageTotals | null; planLimits?: import("./remote-ui.ts").PlanLimit[]; dialog?: import("./remote-ui.ts").PendingDialog | null; hostPrompt?: { kind: string; title?: string } | null };
+  answerDialog?(value: string): boolean;
   setModel?(key: string): Promise<boolean>;
   setEffort?(level: string): void;
   rename?(name: string): void;
@@ -176,7 +177,7 @@ export class AdvancedControl {
       return Buffer.byteLength(JSON.stringify(response)) <= MAX_FRAME_BYTES ? response : fail("Response too large");
     }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "";
-      const known = ["File changed", "Project is not trusted", "External control disabled", "Agent busy or control disabled", "Model unavailable", "Effort unavailable", "No persistent launcher", "Workspace must be the repository root", "Symbolic links are not supported"];
+      const known = ["File changed", "Project is not trusted", "External control disabled", "Agent busy or control disabled", "Model unavailable", "Effort unavailable", "No persistent launcher", "Workspace must be the repository root", "Symbolic links are not supported", "Dialog expired or invalid response"];
       return fail(known.includes(message) ? message : "Operation refused or failed on the original host");
     }).finally(() => { if (read) this.activeReads--; });
     if (!read) this.receipts.set(req.id, { fingerprint, result });
@@ -196,6 +197,12 @@ export class AdvancedControl {
       if (req.action === "files") return projectFiles(host.cwd, req.value ?? "");
       if (req.action === "read_file") return projectRead(host.cwd, req.value ?? "");
       return git(host.cwd, req.action);
+    }
+    // A dialog response must be admitted even while the agent waits on it.
+    // The runtime checks its unique ID, kind and exact available options.
+    if (req.action === "dialog_answer") {
+      if (!host.answerDialog?.(req.value ?? "")) throw new Error("Dialog expired or invalid response");
+      return { accepted: true };
     }
     const release = this.reserve();
     if (!release) throw new Error("Agent busy or control disabled");
