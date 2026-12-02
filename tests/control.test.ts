@@ -118,3 +118,22 @@ test("revoking control prevents new prompts and aborts without changing cached r
   assert.equal(f.aborts(), 0);
   assert.equal(f.sent.length, 1);
 });
+
+test("guarded desktop abort cannot cancel a later turn or dispatch twice", () => {
+  const f = fixture();
+  f.control.agentStarted(); f.setIdle(false);
+  assert.equal(f.control.handle({ type: "abort_turn", id: "off", turn: 1 }).code, "disabled");
+  f.control.setEnabled(true);
+  const first = { type: "abort_turn", id: "first", turn: 1 } as const;
+  assert.equal(f.control.handle(first).code, "abort_requested");
+  assert.equal(f.control.handle(first).code, "abort_requested");
+  assert.equal(f.control.handle({ ...first, id: "other-client" }).code, "already_stopping");
+  assert.equal(f.aborts(), 1);
+  f.control.agentEnded(); f.setIdle(true);
+  f.control.agentStarted(); f.setIdle(false);
+  assert.equal(f.control.handle({ ...first, id: "late" }).code, "stale_turn");
+  assert.equal(f.control.handle(first).code, "abort_requested"); // cached, no new side effect
+  assert.equal(f.aborts(), 1);
+  assert.equal(f.control.handle({ ...first, id: "current", turn: 2 }).code, "abort_requested");
+  assert.equal(f.aborts(), 2);
+});
