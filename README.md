@@ -48,3 +48,27 @@ attachments and reattachment, rejected handshake identity, cancellation of a
 pending handshake, and heartbeat failure followed by explicit retry. No Pi,
 SSH, API credentials, live agent or model prompt is involved. Real local and
 SSH smoke tests remain distinct from this automated suite.
+
+### Stage 9D — desktop prompt helper
+
+GPUI uses desktop-send INSTANCE_ID on the machine that owns the running
+agent. The command accepts one UTF-8 JSON object on stdin, terminated by
+EOF: version (1), id (a valid request identifier), and text (plain text,
+up to 16 KiB). It validates the registered running runtime and connects
+through the authenticated IPC client. It returns the original control
+receipt, augmented with version and instanceId. A valid rejection is
+returned with exit code zero; transport/protocol/validation failures
+exit nonzero. No prompt content is passed as a command argument, stored
+in the environment, or printed in a receipt.
+
+Run /gentle-session-bridge enable in the original TUI to authorize
+control for that runtime. The host rejects an unauthorized or busy
+request, and deduplicates the same request ID within its receipt window.
+A dispatched receipt is not a completed turn. Do not automatically retry
+an unconfirmed request; inspect the original transcript. GPUI 9D exposes
+send only, not abort. The independent CLI's existing abort remains unchanged.
+
+Tests cover stdin validation, authorization, exact-once host dispatch
+for repeated request IDs, conflicting request IDs, busy rejection, and
+concurrent watch. Run npm run validate on Node 24+; real local and SSH
+host tests remain separate.
