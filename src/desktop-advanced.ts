@@ -16,7 +16,7 @@ export async function desktopAdvanced(instanceId: string): Promise<void> {
     for await (const chunk of process.stdin) {
       const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       length += bytes.length;
-      if (length > 8192) throw new Error("Advanced request too large");
+      if (length > 64000) throw new Error("Advanced request too large");
       chunks.push(bytes);
     }
   } finally { clearTimeout(timeout); }
