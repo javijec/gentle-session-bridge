@@ -92,7 +92,7 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
 
   // Start an independent read-only desktop stream while control is disabled.
   const watcher = spawn(process.execPath,
-    ["--experimental-strip-types", cli, "desktop-watch", first.instanceId],
+    ["--experimental-strip-types", cli, "desktop-watch-live", first.instanceId],
     { env, stdio: ["pipe", "pipe", "inherit"] });
   const watchLines = createInterface({ input: watcher.stdout });
   const iterator = watchLines[Symbol.asyncIterator]();
@@ -113,6 +113,7 @@ test("publishes lifecycle, model and agent status with Unix transport", { skip: 
   };
   assert.deepEqual(await nextFrame(), { type: "snapshot_begin", seq: initial.seq, status: "idle", count: 0, version: 1, instanceId: first.instanceId });
   assert.equal((await nextFrame()).type, "snapshot_end");
+  assert.equal((await nextFrame()).type, "heartbeat");
   assert.deepEqual(prompts, []);
 
   const received: string[] = [];
