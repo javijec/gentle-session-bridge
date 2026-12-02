@@ -9,9 +9,9 @@ test("desktop snapshots are framed per row, ordered, versioned and bounded", asy
     { kind: "message", id: "m2", phase: "streaming", message: { role: "assistant", content: "hola" } },
   ];
   const lines: string[] = [];
-  await writeSnapshot("agent", { seq: 8, status: "working", rows }, async line => { lines.push(line); });
+  await writeSnapshot("agent", { seq: 8, status: "working", rows, turn: 2 }, async line => { lines.push(line); });
   assert.deepEqual(lines.map(line => JSON.parse(line)), [
-    { type: "snapshot_begin", seq: 8, status: "working", count: 2, version: 1, instanceId: "agent" },
+    { type: "snapshot_begin", seq: 8, status: "working", count: 2, turn: 2, version: 1, instanceId: "agent" },
     { type: "snapshot_row", index: 0, row: rows[0], version: 1, instanceId: "agent" },
     { type: "snapshot_row", index: 1, row: rows[1], version: 1, instanceId: "agent" },
     { type: "snapshot_end", seq: 8, version: 1, instanceId: "agent" },
