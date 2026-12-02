@@ -5,6 +5,9 @@ import { SessionRegistry, type SessionStatus } from "./registry.ts";
 import { IpcServer } from "./ipc-server.ts";
 import { Transcript } from "./transcript.ts";
 import { SessionControl } from "./control.ts";
+import { AdvancedControl, launchAgent } from "./advanced.ts";
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { localDiagnostics } from "./diagnostics.ts";
 import { registerInstallation } from "./installation.ts";
 
@@ -59,6 +62,10 @@ export function registerBridge(
     catch (error) { report(error, ctx); }
   }
 
+  const executable = (name: string): boolean => process.platform !== "win32" && (process.env.PATH ?? "").split(delimiter).filter(Boolean).some(dir => {
+    try { const path = join(dir, name); accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; }
+  });
+
   // Pi awaits lifecycle handlers. Serialize start/shutdown defensively as well.
   let transition = Promise.resolve();
   function lifecycleTask(task: () => Promise<void>): Promise<void> {
@@ -85,8 +92,51 @@ export function registerBridge(
         },
         abort: () => { ctx.abort(); },
       });
+      const models = () => {
+        const scoped = ctx.scopedModels ?? [];
+        return scoped.length ? scoped.map(entry => entry.model) : (ctx.modelRegistry?.getAvailable() ?? []);
+      };
+      const levels = (): ReturnType<ExtensionAPI["getThinkingLevel"]>[] => {
+        const model = ctx.model;
+        if (!model?.reasoning) return ["off"];
+        const candidates: ReturnType<ExtensionAPI["getThinkingLevel"]>[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+        return candidates.filter(level => {
+          const mapped = model.thinkingLevelMap?.[level];
+          return mapped !== null && ((level !== "xhigh" && level !== "max") || mapped !== undefined);
+        });
+      };
+      const advanced = new AdvancedControl({
+        cwd: ctx.cwd,
+        trusted: () => typeof ctx.isProjectTrusted === "function" && ctx.isProjectTrusted(),
+        launchAvailable: () => executable("tmux") && executable("gentle-shell"),
+        launch: id => launchAgent(ctx.cwd, id),
+        state: () => ({
+          models: models().map(m => ({ provider: m.provider, id: m.id, name: m.name, reasoning: m.reasoning })),
+          model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null,
+          effort: typeof pi.getThinkingLevel === "function" ? pi.getThinkingLevel() : null,
+          levels: levels(),
+          commands: typeof pi.getCommands === "function" ? pi.getCommands().map(c => c.name) : [],
+          context: typeof ctx.getContextUsage === "function" ? ctx.getContextUsage() ?? null : null,
+        }),
+        ...(typeof pi.setModel === "function" ? { setModel: async (key: string) => {
+          const model = models().find(m => `${m.provider}/${m.id}` === key);
+          if (!model) return false;
+          const ok = await pi.setModel(model);
+          if (ok) publish(ctx, model);
+          return ok;
+        } } : {}),
+        ...(typeof pi.setThinkingLevel === "function" ? { setEffort: (level: string) => {
+          const supported = levels().find(item => item === level);
+          if (supported === undefined) throw new Error("Unsupported effort");
+          pi.setThinkingLevel(supported);
+        } } : {}),
+        ...(typeof pi.setSessionName === "function" ? { rename: (name: string) => pi.setSessionName(name) } : {}),
+        ...(typeof ctx.compact === "function" ? { compact: () => new Promise<void>((resolve, reject) => {
+          ctx.compact({ onComplete: () => resolve(), onError: reject });
+        }) } : {}),
+      }, () => control.isEnabled, () => control.reserveAdvanced());
       // Control starts enabled; the original TUI can revoke it for this runtime.
-      server = await IpcServer.start(lifecycle.instanceId, (error) => report(error, ctx), transcript, control);
+      server = await IpcServer.start(lifecycle.instanceId, (error) => report(error, ctx), transcript, control, advanced);
       publish(ctx);
       if (!published) { await stop(ctx); return; }
       // Discovery through the existing registry remains usable if the locator fails.
