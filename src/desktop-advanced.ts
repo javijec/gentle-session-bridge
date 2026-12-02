@@ -22,7 +22,7 @@ export async function desktopAdvanced(instanceId: string): Promise<void> {
   } finally { clearTimeout(timeout); }
   const raw: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
   if (!isObject(raw) || raw.version !== 1 || !isAdvancedRequest(raw)) throw new Error("Invalid advanced request");
-  const client = await IpcClient.connect(instanceId);
+  const client = await IpcClient.connect(instanceId, 100000);
   try {
     const receipt = await client.advanced({ type: "advanced", id: raw.id, action: raw.action, value: raw.value });
     await new Promise<void>((resolve, reject) => process.stdout.write(JSON.stringify({ ...receipt, version: 1, instanceId }) + "\n",
