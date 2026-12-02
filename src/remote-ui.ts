@@ -33,6 +33,38 @@ export function parsePlanLimits(value: unknown): PlanLimit[] {
   });
 }
 
+/** Only actual provider quota headers; never extrapolate token rate limits or
+ * assume primary means a fixed window. No credential/header dump is retained. */
+export function providerLimits(provider: string, raw: Record<string, string>): PlanLimit[] {
+  const headers = Object.fromEntries(Object.entries(raw).map(([key, value]) => [key.toLowerCase(), value]));
+  const numeric = (key: string): number | undefined => {
+    const value = headers[key];
+    if (typeof value !== "string" || !value.trim()) return undefined;
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+  const row = (label: string, percent: number | undefined, seconds: number | undefined): PlanLimit[] =>
+    percent === undefined || percent > 100 ? [] : [{ provider, label, percent,
+      ...(seconds !== undefined && Number.isSafeInteger(seconds * 1000) && seconds > 0 ? { resetAt: seconds * 1000 } : {}) }];
+  if (provider === "openai-codex") {
+    return ["primary", "secondary"].flatMap(slot => {
+      const prefix = "x-codex-" + slot + "-";
+      const minutes = numeric(prefix + "window-minutes");
+      if (minutes === 0) return [];
+      const label = minutes === undefined ? slot : minutes % 1440 === 0 ? (minutes / 1440) + "d" : minutes % 60 === 0 ? (minutes / 60) + "h" : minutes + "m";
+      return row(label, numeric(prefix + "used-percent"), numeric(prefix + "reset-at"));
+    });
+  }
+  if (provider === "anthropic" || provider === "claude") {
+    return ["5h", "7d"].flatMap(window => {
+      const prefix = "anthropic-ratelimit-unified-" + window + "-";
+      const fraction = numeric(prefix + "utilization");
+      return row(window, fraction === undefined ? undefined : fraction * 100, numeric(prefix + "reset"));
+    });
+  }
+  return [];
+}
+
 export type DialogKind = "confirm" | "select" | "input";
 export interface PendingDialog { id: string; kind: DialogKind; title: string; message: string; options: string[] }
 export type DialogResult = { status: "answered"; value: boolean | string } | { status: "cancelled" };
