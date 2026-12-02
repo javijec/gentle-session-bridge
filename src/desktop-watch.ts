@@ -26,7 +26,7 @@ export async function writeSnapshot(
     bytes += Buffer.byteLength(JSON.stringify(row));
     if (bytes > DESKTOP_MAX_BYTES) throw new Error("Desktop history exceeds byte limit");
   }
-  await write(desktopFrame(instanceId, { type: "snapshot_begin", seq: snapshot.seq, status: snapshot.status, count: snapshot.rows.length }));
+  await write(desktopFrame(instanceId, { type: "snapshot_begin", seq: snapshot.seq, status: snapshot.status, count: snapshot.rows.length, ...(snapshot.turn !== undefined ? { turn: snapshot.turn } : {}) }));
   for (const [index, row] of snapshot.rows.entries()) {
     await write(desktopFrame(instanceId, { type: "snapshot_row", index, row }));
   }
