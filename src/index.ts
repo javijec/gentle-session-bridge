@@ -5,17 +5,32 @@ import { SessionRegistry, type SessionStatus } from "./registry.ts";
 import { IpcServer } from "./ipc-server.ts";
 import { Transcript } from "./transcript.ts";
 import { SessionControl } from "./control.ts";
+import { AdvancedControl, launchAgent } from "./advanced.ts";
+import { RemoteDialogs, sessionUsage, parsePlanLimits, providerLimits, type PlanLimit } from "./remote-ui.ts";
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { localDiagnostics } from "./diagnostics.ts";
+import { registerInstallation } from "./installation.ts";
 
-export default function gentleSessionBridge(pi: ExtensionAPI): void { registerBridge(pi); }
+export default function gentleSessionBridge(pi: ExtensionAPI): void {
+  registerBridge(pi, undefined, (registry) => { registerInstallation(registry.directory); });
+}
 
-export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new SessionRegistry()): void {
+export function registerBridge(
+  pi: ExtensionAPI,
+  makeRegistry = () => new SessionRegistry(),
+  onReady: (registry: SessionRegistry) => void = () => {},
+): void {
   let lifecycle: SessionLifecycle | undefined;
   let registry: SessionRegistry | undefined;
   let server: IpcServer | undefined;
   let status: SessionStatus = "idle";
   let published = false;
   let failure: string | undefined;
+  let dialogs: RemoteDialogs | undefined;
+  let hostPrompt: { kind: string; title?: string } | null = null;
+  let planLimits: PlanLimit[] = [];
+  let planUpdatedAt = 0;
 
   function report(error: unknown, ctx: ExtensionContext): void {
     const message = error instanceof Error ? error.message : String(error);
@@ -39,6 +54,9 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
   }
 
   async function stop(ctx: ExtensionContext): Promise<void> {
+    const oldDialogs = dialogs; dialogs = undefined;
+    server?.control?.close(); oldDialogs?.cancel();
+    hostPrompt = null; planLimits = []; planUpdatedAt = 0;
     const oldServer = server;
     const oldRegistry = registry;
     const oldLife = lifecycle;
@@ -51,6 +69,10 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
     try { if (oldLife && oldRegistry) oldRegistry.remove(oldLife.instanceId); }
     catch (error) { report(error, ctx); }
   }
+
+  const executable = (name: string): boolean => process.platform !== "win32" && (process.env.PATH ?? "").split(delimiter).filter(Boolean).some(dir => {
+    try { const path = join(dir, name); accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; }
+  });
 
   // Pi awaits lifecycle handlers. Serialize start/shutdown defensively as well.
   let transition = Promise.resolve();
@@ -69,7 +91,7 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
       status = "idle";
       const transcript = new Transcript(lifecycle.instanceId, ctx.sessionManager.getBranch());
       const control = new SessionControl({
-        isIdle: () => ctx.isIdle(),
+        isIdle: () => ctx.isIdle() && !hostPrompt && !dialogs?.pending,
         hasPendingMessages: () => ctx.hasPendingMessages(),
         sendPrompt: (text) => {
           // Host versions may return void or a promise. Report asynchronous rejection
@@ -78,10 +100,63 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
         },
         abort: () => { ctx.abort(); },
       });
-      // External mutation is a separate, explicit opt-in for each runtime.
-      server = await IpcServer.start(lifecycle.instanceId, (error) => report(error, ctx), transcript, control);
+      const models = () => {
+        const scoped = ctx.scopedModels ?? [];
+        return scoped.length ? scoped.map(entry => entry.model) : (ctx.modelRegistry?.getAvailable() ?? []);
+      };
+      const levels = (): ReturnType<ExtensionAPI["getThinkingLevel"]>[] => {
+        const model = ctx.model;
+        if (!model?.reasoning) return ["off"];
+        const candidates: ReturnType<ExtensionAPI["getThinkingLevel"]>[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+        return candidates.filter(level => {
+          const mapped = model.thinkingLevelMap?.[level];
+          return mapped !== null && ((level !== "xhigh" && level !== "max") || mapped !== undefined);
+        });
+      };
+      const currentDialogs = new RemoteDialogs(() => control.isEnabled);
+      dialogs = currentDialogs;
+      const advanced = new AdvancedControl({
+        answerDialog: value => currentDialogs.answer(value),
+        cwd: ctx.cwd,
+        trusted: () => typeof ctx.isProjectTrusted === "function" && ctx.isProjectTrusted(),
+        launchAvailable: () => executable("tmux") && executable("gentle-shell"),
+        launch: id => launchAgent(ctx.cwd, id),
+        state: () => ({
+          models: models().map(m => ({ provider: m.provider, id: m.id, name: m.name, reasoning: m.reasoning })),
+          model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null,
+          effort: typeof pi.getThinkingLevel === "function" ? pi.getThinkingLevel() : null,
+          levels: levels(),
+          commands: typeof pi.getCommands === "function" ? pi.getCommands().map(c => c.name) : [],
+          context: typeof ctx.getContextUsage === "function" ? ctx.getContextUsage() ?? null : null,
+          usage: typeof ctx.sessionManager.getEntries === "function" ? sessionUsage(ctx.sessionManager.getEntries()) : null,
+          planLimits: Date.now() - planUpdatedAt <= 300000 ? planLimits.filter(limit => limit.resetAt === undefined || limit.resetAt > Date.now()) : [],
+          dialog: currentDialogs.pending,
+          hostPrompt,
+        }),
+        ...(typeof pi.setModel === "function" ? { setModel: async (key: string) => {
+          const model = models().find(m => `${m.provider}/${m.id}` === key);
+          if (!model) return false;
+          const ok = await pi.setModel(model);
+          if (ok) publish(ctx, model);
+          return ok;
+        } } : {}),
+        ...(typeof pi.setThinkingLevel === "function" ? { setEffort: (level: string) => {
+          const supported = levels().find(item => item === level);
+          if (supported === undefined) throw new Error("Unsupported effort");
+          pi.setThinkingLevel(supported);
+        } } : {}),
+        ...(typeof pi.setSessionName === "function" ? { rename: (name: string) => pi.setSessionName(name) } : {}),
+        ...(typeof ctx.compact === "function" ? { compact: () => new Promise<void>((resolve, reject) => {
+          ctx.compact({ onComplete: () => resolve(), onError: reject });
+        }) } : {}),
+      }, () => control.isEnabled, () => control.reserveAdvanced());
+      // Control starts enabled; the original TUI can revoke it for this runtime.
+      server = await IpcServer.start(lifecycle.instanceId, (error) => report(error, ctx), transcript, control, advanced);
       publish(ctx);
-      if (!published) await stop(ctx);
+      if (!published) { await stop(ctx); return; }
+      // Discovery through the existing registry remains usable if the locator fails.
+      try { onReady(registry); }
+      catch (error) { report(error, ctx); }
     } catch (error) { report(error, ctx); await stop(ctx); }
   }));
   pi.on("session_shutdown", (_event, ctx) => lifecycleTask(() => stop(ctx)));
@@ -100,7 +175,24 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
   pi.on("tool_execution_end", (event) => { server?.transcript.tool("end", event); });
   pi.on("session_tree", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch()); });
   pi.on("session_compact", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch(), true, true); });
-  pi.on("model_select", (event, ctx) => publish(ctx, event.model));
+  pi.on("model_select", (event, ctx) => {
+    planLimits = []; planUpdatedAt = 0;
+    publish(ctx, event.model);
+  });
+  pi.on("after_provider_response", (event, ctx) => {
+    if (!server || !ctx.model) return;
+    const limits = providerLimits(ctx.model.provider, event.headers);
+    if (limits.length) { planLimits = limits; planUpdatedAt = Date.now(); }
+  });
+  pi.on("ui_prompt_start", (event) => { hostPrompt = { kind: event.kind, title: event.title?.slice(0, 160) }; });
+  pi.on("ui_prompt_end", () => { hostPrompt = null; });
+  // Only explicitly cooperating extensions can delegate a dialog. Ordinary
+  // host prompts are observed, not intercepted or answered by the bridge.
+  pi.events?.on("gentle-session-bridge:dialog:v1", value => {
+    if (dialogs) dialogs.request(value);
+    else if (typeof value === "object" && value !== null && "complete" in value && typeof value.complete === "function") value.complete({ status: "cancelled" });
+  });
+  pi.events?.on("gentle-session-bridge:plan-limits:v1", value => { if (server) { planLimits = parsePlanLimits(value); planUpdatedAt = Date.now(); } });
 
   pi.registerCommand("gentle-session-bridge", {
     description: "Show bridge status, diagnostics or enable/disable/reset external control",
@@ -111,9 +203,11 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
       if (action === "enable" || action === "disable") {
         if (!control) { ctx.ui.notify("Gentle Session Bridge: control unavailable", "warning"); return; }
         control.setEnabled(action === "enable");
+        if (action === "disable") dialogs?.cancel();
         ctx.ui.notify(`Gentle Session Bridge: external control ${control.isEnabled ? "enabled" : "disabled"}`, "info");
         return;
       }
+      if (action === "cancel-dialog") { dialogs?.cancel(); return; }
       if (action === "reset-control") {
         const cleared = control?.clearUnconfirmed();
         ctx.ui.notify(cleared ? "Gentle Session Bridge: unconfirmed dispatch cleared" : "Gentle Session Bridge: no safe dispatch reset available", cleared ? "info" : "warning");
@@ -130,8 +224,8 @@ export function registerBridge(pi: ExtensionAPI, makeRegistry = () => new Sessio
         } catch (error) { report(error, ctx); }
         return;
       }
-      if (action) { ctx.ui.notify("Usage: /gentle-session-bridge [enable|disable|reset-control|diagnose]", "warning"); return; }
-      const state = published && server ? `active; discovery enabled; transport ${server.transport}` : "inactive; discovery unavailable; transport disabled";
+      if (action) { ctx.ui.notify("Usage: /gentle-session-bridge [enable|disable|cancel-dialog|reset-control|diagnose]", "warning"); return; }
+      const state = published && server ? `active; discovery enabled; external control ${server.control?.isEnabled ? "enabled" : "disabled"}; transport ${server.transport}` : "inactive; discovery unavailable; transport disabled";
       ctx.ui.notify(`Gentle Session Bridge: ${state}; protocol v${PROTOCOL_VERSION}`, "info");
     },
   });

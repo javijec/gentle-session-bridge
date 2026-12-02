@@ -9,7 +9,7 @@ export interface MessageRow { kind: "message"; id: string; phase: Phase; message
 export interface ToolRow { kind: "tool"; id: string; phase: Phase; event: unknown }
 export type HistoryRow = MessageRow | ToolRow;
 export interface BridgeEvent { type: "event"; instanceId: string; seq: number; kind: string; data: unknown }
-export interface Snapshot { seq: number; rows: HistoryRow[]; status: "idle" | "working" }
+export interface Snapshot { seq: number; rows: HistoryRow[]; status: "idle" | "working"; turn?: number }
 
 function bounded(value: unknown): unknown {
   try {
@@ -44,6 +44,7 @@ export class Transcript {
   private journal: BridgeEvent[] = [];
   private journalBytes = 0;
   private sequence = 0;
+  private turn = 0;
   private status: "idle" | "working" = "idle";
 
   constructor(instanceId: string, branch: readonly unknown[] = []) {
@@ -52,7 +53,7 @@ export class Transcript {
   }
 
   snapshot(): Snapshot {
-    return { seq: this.sequence, rows: [...this.rows, ...this.tools.values()], status: this.status };
+    return { seq: this.sequence, rows: [...this.rows, ...this.tools.values()], status: this.status, ...(this.status === "working" ? { turn: this.turn } : {}) };
   }
 
   private emit(kind: string, data: unknown): void {
@@ -84,8 +85,9 @@ export class Transcript {
 
   agent(working: boolean): void {
     this.status = working ? "working" : "idle";
+    if (working) this.turn++;
     if (!working) this.tools.clear();
-    this.emit(working ? "agent.start" : "agent.end", { status: this.status });
+    this.emit(working ? "agent.start" : "agent.end", { status: this.status, ...(working ? { turn: this.turn } : {}) });
   }
 
   message(stage: "start" | "update" | "end", message: unknown): void {

@@ -4,6 +4,7 @@ import { encodeFrame, FrameDecoder, isObject, isCursor, isRequestId, PROTOCOL_VE
 import { openLocalTransport } from "./local-transport.ts";
 import type { BridgeEvent, HistoryRow, Snapshot } from "./transcript.ts";
 import { validPrompt, type ControlRequest, type ControlReceipt } from "./control.ts";
+import { isAdvancedRequest, type AdvancedRequest, type AdvancedResult } from "./advanced.ts";
 
 const TIMEOUT_MS = 5000;
 
@@ -46,8 +47,8 @@ export class IpcClient {
     socket.on("close", () => this.fail(new Error("Bridge connection closed")));
   }
 
-  static async connect(instanceId: string): Promise<IpcClient> {
-    return IpcClient.fromTransport(instanceId, await openLocalTransport(instanceId));
+  static async connect(instanceId: string, timeout = TIMEOUT_MS): Promise<IpcClient> {
+    return IpcClient.fromTransport(instanceId, await openLocalTransport(instanceId), timeout);
   }
 
   static async fromTransport(instanceId: string, socket: Duplex, timeout = TIMEOUT_MS): Promise<IpcClient> {
@@ -97,7 +98,7 @@ export class IpcClient {
     const response = await this.exchange(request);
     if (!isObject(response) || response.type !== "control_result" || response.id !== request.id ||
         response.action !== request.type || typeof response.ok !== "boolean" || typeof response.code !== "string" ||
-        !["dispatched", "abort_requested", "busy", "idle", "disabled", "invalid_prompt", "id_conflict", "receipt_limit", "host_error", "dispatch_uncertain"].includes(response.code) ||
+        !["dispatched", "abort_requested", "busy", "idle", "disabled", "invalid_prompt", "id_conflict", "receipt_limit", "host_error", "dispatch_uncertain", "stale_turn", "already_stopping"].includes(response.code) ||
         response.ok !== (response.code === (request.type === "send_prompt" ? "dispatched" : "abort_requested"))) {
       this.close(); throw new Error("Invalid control receipt");
     }
@@ -113,7 +114,23 @@ export class IpcClient {
     return this.controlRequest({ type: "abort", id });
   }
 
-  async history(): Promise<Snapshot> {
+  abortTurn(turn: number, id = randomUUID() as string): Promise<ControlReceipt> {
+    if (!isCursor(turn) || turn === 0) return Promise.reject(new Error("Invalid turn"));
+    return this.controlRequest({ type: "abort_turn", id, turn });
+  }
+
+  async advanced(request: AdvancedRequest): Promise<AdvancedResult> {
+    if (!isAdvancedRequest(request)) throw new Error("Invalid advanced request");
+    const response = await this.exchange(request);
+    if (!isObject(response) || response.type !== "advanced_result" || response.id !== request.id ||
+        response.action !== request.action || typeof response.ok !== "boolean" ||
+        (!response.ok && typeof response.error !== "string")) {
+      this.close(); throw new Error("Invalid advanced receipt");
+    }
+    return response as unknown as AdvancedResult;
+  }
+
+  async history(limits?: { maxRows: number; maxBytes: number }): Promise<Snapshot> {
     const id = randomUUID();
     const header = await this.exchange({ type: "snapshot", id });
     if (!isObject(header) || header.type !== "snapshot_ok" || header.id !== id ||
@@ -122,7 +139,11 @@ export class IpcClient {
     }
     this.eventHandler = undefined;
     this.cursor = undefined;
+    if (limits && header.count > limits.maxRows) {
+      this.close(); throw new Error("Desktop history exceeds row limit");
+    }
     const rows: HistoryRow[] = [];
+    let bytes = 0;
     for (let index = 0; index < header.count; index++) {
       const itemId = randomUUID();
       const item = await this.exchange({ type: "history_item", id: itemId, index });
@@ -132,9 +153,15 @@ export class IpcClient {
           (item.row.phase !== "streaming" && item.row.phase !== "complete")) {
         this.close(); throw new Error("Invalid snapshot item");
       }
+      if (limits) {
+        bytes += Buffer.byteLength(JSON.stringify(item.row));
+        if (bytes > limits.maxBytes) {
+          this.close(); throw new Error("Desktop history exceeds byte limit");
+        }
+      }
       rows.push(item.row as unknown as HistoryRow);
     }
-    return { seq: header.seq, rows, status: header.status };
+    return { seq: header.seq, rows, status: header.status, ...(isCursor(header.turn) && header.turn > 0 ? { turn: header.turn } : {}) };
   }
 
   async subscribe(after: number, handler: (event: BridgeEvent) => void): Promise<boolean> {

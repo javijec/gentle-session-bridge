@@ -1,6 +1,6 @@
 # Bidirectional control (stage 5)
 
-External mutation is disabled by default, including after a session switch or reload. In the original TUI, run /gentle-session-bridge enable to opt in or /gentle-session-bridge disable to revoke new requests. Disabling does not cancel an already dispatched turn. All same-UID clients with access to the socket can control an opted-in runtime. There is no per-client permission grant yet. Never expose this socket beyond the trusted user boundary.
+External control is enabled by default when a UI-enabled runtime loads the bridge, including after a session switch or reload. In the original TUI, run /gentle-session-bridge disable to revoke new requests for the current runtime or /gentle-session-bridge enable to restore control. Disabling does not cancel an already dispatched turn. All clients with access to the private same-user socket or authenticated Windows pipe can control an enabled runtime. There is no per-client permission grant yet. Never expose the transport beyond the trusted user boundary. Loading the extension with this default authorizes those clients; ordinary host approvals remain in effect.
 
 After hello:
 - send_prompt {id,text} -> control_result {id,action:"send_prompt",ok,code}
@@ -25,10 +25,10 @@ Chat displays completed user/assistant messages from authoritative history and l
 
 ## Linux validation
 
-1. Start the actual Gentle Shell TUI with the extension, list the instance, verify send is disabled until /gentle-session-bridge enable.
+1. Start a disposable Gentle Shell TUI with the extension, list the instance, and verify a deliberate prompt succeeds without an enable command.
 2. Use chat plus a separate watch client. Send a prompt from the TUI, then from chat. Verify both appear once in the original TUI and the same history, not merely in the bridge.
 3. Send two different prompts concurrently from external terminals while the agent is busy. Expect one admission at most, with busy for the other. Retry an identical request ID; verify a single user message. Use a new ID for a new deliberate prompt.
 4. Start a long response and request abort from the CLI. Verify actual TUI stops and subsequent prompts work. Disconnect a client while the agent runs; verify the TUI continues.
-5. Disable control and verify new requests fail. Switch conversation or restart; opt-in must reset. Check real Gentle Shell input hooks and local tool approvals are still honored. Record any TUI rendering discrepancy before stage 6.
+5. Disable control and verify new requests fail. Switch conversation or restart; the new runtime must default to enabled. Check real Gentle Shell input hooks and local tool approvals are still honored. Record any TUI rendering discrepancy before stage 6.
 
 Host API references: https://docs.pi.dev/latest/extensions (sendUserMessage, ExtensionContext). Exact Gentle Shell behavior must be tested in a real host; this is not a guarantee of custom modal integration.

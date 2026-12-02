@@ -2,12 +2,17 @@ import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { chat } from "./chat.ts";
 import { isRequestId } from "./protocol.ts";
-import { SessionRegistry } from "./registry.ts";
+import { SessionRegistry, defaultRegistryPath } from "./registry.ts";
+import { readInstallation, registerInstallation, describeInstallation } from "./installation.ts";
 import { IpcClient } from "./ipc-client.ts";
 import { SshBridge } from "./ssh.ts";
 import { relay, relayTransport } from "./relay.ts";
 import { localDiagnostics } from "./diagnostics.ts";
 import { watchSession, type Connector } from "./watch.ts";
+import { desktopList, desktopAttach } from "./desktop.ts";
+import { desktopWatch } from "./desktop-watch.ts";
+import { desktopPrompt } from "./desktop-prompt.ts";
+import { desktopAdvanced } from "./desktop-advanced.ts";
 
 async function watch(connect: Connector, instanceId: string, resume: number | undefined, remote: boolean): Promise<void> {
   await watchSession(connect, instanceId, resume, {
@@ -33,6 +38,48 @@ async function main(): Promise<void> {
     args = rest;
   }
   const [command, instanceId, ...extra] = args;
+  if (!ssh && command === "desktop-list" && !instanceId && extra.length === 0) {
+    desktopList();
+    return;
+  }
+  if (!ssh && command === "desktop-advanced" && instanceId && extra.length === 0) {
+    await desktopAdvanced(instanceId); return;
+  }
+  if (!ssh && command === "desktop-abort" && instanceId && extra.length === 0) {
+    await desktopPrompt(instanceId, true);
+    return;
+  }
+  if (!ssh && command === "desktop-prompt" && instanceId && extra.length === 0) {
+    await desktopPrompt(instanceId);
+    return;
+  }
+  if (!ssh && command === "desktop-watch-live" && instanceId && extra.length === 0) {
+    await desktopWatch(instanceId, true);
+    return;
+  }
+  if (!ssh && command === "desktop-watch" && instanceId && extra.length === 0) {
+    await desktopWatch(instanceId);
+    return;
+  }
+  if (!ssh && command === "desktop-attach" && instanceId && extra.length === 0) {
+    await desktopAttach(instanceId);
+    return;
+  }
+  if (!ssh && !instanceId && extra.length === 0) {
+    if (command === "register") {
+      console.log(JSON.stringify(registerInstallation(defaultRegistryPath())));
+      return;
+    }
+    if (command === "locate") {
+      console.log(JSON.stringify(readInstallation()));
+      return;
+    }
+    if (command === "version" || command === "--version") {
+      const { packageVersion, protocolVersion, schemaVersion } = describeInstallation(defaultRegistryPath());
+      console.log(JSON.stringify({ packageVersion, protocolVersion, schemaVersion }));
+      return;
+    }
+  }
   if (command === "diagnose" && !ssh && !instanceId && extra.length === 0) {
     console.log(JSON.stringify(localDiagnostics(), null, 2));
     return;
@@ -56,7 +103,7 @@ async function main(): Promise<void> {
     : command === "watch" ? (extra.length === 0 || (resume !== undefined && Number.isSafeInteger(resume)))
     : extra.length === 0;
   if (!command || !["ping", "connect", "history", "watch", "send", "abort", "chat"].includes(command) || !instanceId || !valid) {
-    console.error("Usage: node --experimental-strip-types src/cli.ts list | diagnose | ping <instance-id> | connect <instance-id> | history <instance-id> | watch <instance-id> [--after SEQ] | send <instance-id> <text> [--id ID] | abort <instance-id> [--id ID] | chat <instance-id>");
+    console.error("Usage: node --experimental-strip-types src/cli.ts list | register | locate | version | diagnose | ping <instance-id> | connect <instance-id> | history <instance-id> | watch <instance-id> [--after SEQ] | send <instance-id> <text> [--id ID] | abort <instance-id> [--id ID] | chat <instance-id>");
     process.exitCode = 2;
     return;
   }

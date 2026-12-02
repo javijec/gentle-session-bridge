@@ -6,6 +6,7 @@ import { createPipeKey, removePipeKey, securePipeServer } from "./pipe-security.
 import { secureSocket, socketPath } from "./socket-path.ts";
 import { Transcript, type Snapshot } from "./transcript.ts";
 import { isControlRequest, type SessionControl } from "./control.ts";
+import { isAdvancedRequest, type AdvancedControl } from "./advanced.ts";
 
 const MAX_CLIENTS = 32;
 const HANDSHAKE_TIMEOUT_MS = 5000;
@@ -18,13 +19,15 @@ export class IpcServer {
   readonly instanceId: string;
   readonly transcript: Transcript;
   readonly control: SessionControl | undefined;
+  readonly advanced: AdvancedControl | undefined;
   private readonly server: Server;
   private readonly clients = new Set<Socket>();
   private readonly rawConnections = new Set<Socket>();
   private closing: Promise<void> | undefined;
 
-  private constructor(instanceId: string, onError: (error: Error) => void, transcript: Transcript, control?: SessionControl) {
+  private constructor(instanceId: string, onError: (error: Error) => void, transcript: Transcript, control?: SessionControl, advanced?: AdvancedControl) {
     this.control = control;
+    this.advanced = advanced;
     this.transcript = transcript;
     this.instanceId = instanceId;
     this.path = socketPath(instanceId);
@@ -44,8 +47,8 @@ export class IpcServer {
     this.server.on("error", onError);
   }
 
-  static async start(instanceId: string, onError: (error: Error) => void = () => {}, transcript = new Transcript(instanceId), control?: SessionControl): Promise<IpcServer> {
-    const ipc = new IpcServer(instanceId, onError, transcript, control);
+  static async start(instanceId: string, onError: (error: Error) => void = () => {}, transcript = new Transcript(instanceId), control?: SessionControl, advanced?: AdvancedControl): Promise<IpcServer> {
+    const ipc = new IpcServer(instanceId, onError, transcript, control, advanced);
     // Never unlink an existing endpoint to take its place.
     if (ipc.transport === "unix") try {
       lstatSync(ipc.path);
@@ -78,6 +81,7 @@ export class IpcServer {
     socket.unref();
     const decoder = new FrameDecoder();
     let ready = false;
+    let advancedPending = false;
     let ended = false;
     let snapshot: Snapshot | undefined;
     let unsubscribe: (() => void) | undefined;
@@ -123,13 +127,18 @@ export class IpcServer {
           if (isPing(value)) { send({ type: "pong", id: value.id }); return; }
           if (!isObject(value) || !isRequestId(value.id)) { fail("invalid_request"); return; }
           const id = value.id;
-          if (isControlRequest(value)) {
+          if (isAdvancedRequest(value)) {
+            if (advancedPending) { fail("request_pending"); return; }
+            advancedPending = true;
+            const result = this.advanced?.handle(value) ?? Promise.resolve({ type: "advanced_result", id, action: value.action, ok: false, error: "Unsupported" });
+            void result.then(response => { if (!ended) send(response); }).catch(() => fail("advanced_failed")).finally(() => { advancedPending = false; });
+          } else if (isControlRequest(value)) {
             const receipt = this.control?.handle(value) ?? { type: "control_result", id, action: value.type, ok: false, code: "disabled" };
             send(receipt);
           } else if (value.type === "snapshot") {
             unsubscribe?.(); unsubscribe = undefined;
             snapshot = this.transcript.snapshot();
-            send({ type: "snapshot_ok", id, seq: snapshot.seq, count: snapshot.rows.length, status: snapshot.status });
+            send({ type: "snapshot_ok", id, seq: snapshot.seq, count: snapshot.rows.length, status: snapshot.status, ...(snapshot.turn !== undefined ? { turn: snapshot.turn } : {}) });
           } else if (value.type === "history_item" && isCursor(value.index) && snapshot && value.index < snapshot.rows.length) {
             send({ type: "history_item_ok", id, index: value.index, row: snapshot.rows[value.index] });
           } else if (value.type === "subscribe" && isCursor(value.after)) {

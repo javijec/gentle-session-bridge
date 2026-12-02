@@ -42,7 +42,7 @@ export function sshArgs(target: SshTarget, operation: "list" | "relay", id?: str
     "-o", "PermitLocalCommand=no", "--", target.host, command];
 }
 
-const defaultSpawn: SpawnSsh = args => spawn("ssh", [...args], { stdio: ["pipe", "pipe", "pipe"] });
+const defaultSpawn: SpawnSsh = args => spawn("ssh", [...args], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
 
 function capture(child: ChildProcessWithoutNullStreams, timeout: number): Promise<string> {
   return new Promise((resolve, reject) => {

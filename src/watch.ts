@@ -7,8 +7,9 @@ export interface WatchSink {
   snapshot(snapshot: Snapshot): Promise<void>;
   event(event: BridgeEvent): void;
   retry?(error: unknown, attempt: number): void;
+  heartbeat?(): void;
 }
-export interface WatchOptions { retries?: number; delayMs?: number; signal?: AbortSignal }
+export interface WatchOptions { retries?: number; delayMs?: number; signal?: AbortSignal; snapshotLimits?: { maxRows: number; maxBytes: number } }
 
 /** Reconnect only to the same runtime; never retry control operations. */
 export async function watchSession(connect: Connector, id: string, after: number | undefined, sink: WatchSink, options: WatchOptions = {}): Promise<void> {
@@ -30,7 +31,7 @@ export async function watchSession(connect: Connector, id: string, after: number
       const active = client;
       const closed = new Promise<void>(resolve => active.onClose(resolve));
       const load = async (): Promise<number> => {
-        const snapshot = await active.history();
+        const snapshot = await active.history(options.snapshotLimits);
         try { await sink.snapshot(snapshot); }
         catch (error) { sinkError = error; throw error; }
         cursor = snapshot.seq;
@@ -47,7 +48,18 @@ export async function watchSession(connect: Connector, id: string, after: number
       if (!subscribed) subscribed = await active.subscribe(await load(), handler);
       if (!subscribed) throw new Error("Events changed too quickly; resync required");
       startedAt = Date.now();
-      await closed;
+      if (sink.heartbeat) {
+        const heartbeatStop = new AbortController();
+        const heartbeat = async (): Promise<void> => {
+          while (!heartbeatStop.signal.aborted) {
+            await delay(5000, undefined, { signal: heartbeatStop.signal });
+            await active.ping();
+            if (!heartbeatStop.signal.aborted) sink.heartbeat?.();
+          }
+        };
+        try { await Promise.race([closed, heartbeat()]); }
+        finally { heartbeatStop.abort(); }
+      } else await closed;
     } catch (error) { failed = true; failure = error; }
     finally { options.signal?.removeEventListener("abort", cancel); client?.close(); }
     if (sinkError !== undefined) throw sinkError;
