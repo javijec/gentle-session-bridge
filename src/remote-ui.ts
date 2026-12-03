@@ -69,8 +69,8 @@ export function providerLimits(provider: string, raw: Record<string, string>): P
   return [];
 }
 
-export type DialogKind = "confirm" | "select" | "input";
-export interface PendingDialog { id: string; kind: DialogKind; title: string; message: string; options: string[] }
+export type DialogKind = "confirm" | "select" | "input" | "ask";
+export interface PendingDialog { id: string; kind: DialogKind; title: string; message: string; options: string[]; descriptions?: string[]; custom?: boolean; cancellable?: boolean }
 export type DialogResult = { status: "answered"; value: boolean | string } | { status: "cancelled" };
 
 /** Cooperative, runtime-local dialogs. The requesting extension explicitly

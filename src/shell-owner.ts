@@ -4,6 +4,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { Action, AdvancedHost } from "./advanced.ts";
 import { isObject } from "./protocol.ts";
 import { parsePlanLimits } from "./remote-ui.ts";
+import { pendingShellQuestion, replyShellQuestion } from "./shell-questions.ts";
 
 export function safeRead<T>(read: () => T, fallback: T): T {
   try { return read(); } catch { return fallback; }
@@ -73,6 +74,8 @@ export async function shellDetails(pi: ExtensionAPI, ctx: ExtensionContext): Pro
   const feed = await snapshot(pi, ctx);
   if (!feed) return {};
   const out: Partial<ReturnType<AdvancedHost["state"]>> = {};
+  const dialog = pendingShellQuestion(feed.pendingQuestion);
+  if (dialog) out.dialog = dialog;
   const context = normalizedContext(feed.context);
   if (context) out.context = context;
   if (isObject(feed.model)) {
@@ -89,6 +92,11 @@ export async function shellDetails(pi: ExtensionAPI, ctx: ExtensionContext): Pro
   const limits = reportedLimits(feed.usage);
   if (limits.length) out.planLimits = limits;
   return out;
+}
+export async function answerShellQuestion(pi: ExtensionAPI, ctx: ExtensionContext, raw: string, admitted: () => boolean): Promise<boolean> {
+  const feed = await snapshot(pi, ctx);
+  if (!feed || !admitted()) return false;
+  return replyShellQuestion(feed.pendingQuestion, raw);
 }
 // Never serialize model objects, auth.json, tokens or environment variables.
 function providerStatus(ctx: ExtensionContext) {

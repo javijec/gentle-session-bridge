@@ -23,7 +23,7 @@ export interface AdvancedHost {
   state(): { models: ModelChoice[]; model: string | null; effort: string | null; levels: string[]; commands: string[]; context: { tokens?: number | null; contextWindow?: number; percent?: number | null } | null; usage?: import("./remote-ui.ts").UsageTotals | null; planLimits?: import("./remote-ui.ts").PlanLimit[]; dialog?: import("./remote-ui.ts").PendingDialog | null; hostPrompt?: { kind: string; title?: string } | null };
   stateDetails?(): Promise<Partial<ReturnType<AdvancedHost["state"]>>>;
   extra?(action: Action, value?: string): Promise<unknown>;
-  answerDialog?(value: string): boolean;
+  answerDialog?(value: string): boolean | Promise<boolean>;
   setModel?(key: string): Promise<boolean>;
   setEffort?(level: string): void;
   rename?(name: string): void;
@@ -215,7 +215,7 @@ export class AdvancedControl {
     // A dialog response must be admitted even while the agent waits on it.
     // The runtime checks its unique ID, kind and exact available options.
     if (req.action === "dialog_answer") {
-      if (!host.answerDialog?.(req.value ?? "")) throw new Error("Dialog expired or invalid response");
+      if (!await host.answerDialog?.(req.value ?? "")) throw new Error("Dialog expired or invalid response");
       return { accepted: true };
     }
     const release = this.reserve();

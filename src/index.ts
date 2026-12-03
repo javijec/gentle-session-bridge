@@ -6,7 +6,7 @@ import { IpcServer } from "./ipc-server.ts";
 import { Transcript } from "./transcript.ts";
 import { SessionControl } from "./control.ts";
 import { AdvancedControl, launchAgent } from "./advanced.ts";
-import { shellDetails, shellRequest, safeRead, normalizedContext } from "./shell-owner.ts";
+import { shellDetails, shellRequest, safeRead, normalizedContext, answerShellQuestion } from "./shell-owner.ts";
 import { RemoteDialogs, sessionUsage, parsePlanLimits, providerLimits, type PlanLimit } from "./remote-ui.ts";
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -123,12 +123,16 @@ export function registerBridge(
       const currentDialogs = new RemoteDialogs(() => control.isEnabled);
       dialogs = currentDialogs;
       const advanced = new AdvancedControl({
-        answerDialog: value => currentDialogs.answer(value),
+        answerDialog: value => currentDialogs.pending ? currentDialogs.answer(value) : answerShellQuestion(pi, current(), value, () => control.isEnabled && dialogs === currentDialogs),
         cwd: ctx.cwd,
         trusted: () => safeRead(() => typeof current().isProjectTrusted === "function" && current().isProjectTrusted(), false),
         launchAvailable: () => executable("tmux") && executable("gentle-shell"),
         launch: id => launchAgent(ctx.cwd, id),
-        stateDetails: () => shellDetails(pi, current()),
+        stateDetails: async () => {
+          const details = await shellDetails(pi, current());
+          if (currentDialogs.pending) details.dialog = currentDialogs.pending;
+          return details;
+        },
         extra: (action, value) => shellRequest(pi, current(), action, value),
         state: () => ({
           models: models().map(m => ({ provider: m.provider, id: m.id, name: m.name || m.id, reasoning: m.reasoning === true, contextWindow: m.contextWindow })),
@@ -198,8 +202,9 @@ export function registerBridge(
   });
   pi.on("ui_prompt_start", (event) => { hostPrompt = { kind: event.kind, title: event.title?.slice(0, 160) }; });
   pi.on("ui_prompt_end", () => { hostPrompt = null; });
-  // Only explicitly cooperating extensions can delegate a dialog. Ordinary
-  // host prompts are observed, not intercepted or answered by the bridge.
+  // Ordinary custom prompts remain terminal-only. The first-party ask tools
+  // expose their own answer handles via the session owner; cooperative dialogs
+  // may also explicitly delegate through this event.
   pi.events?.on("gentle-session-bridge:dialog:v1", value => {
     if (dialogs) dialogs.request(value);
     else if (typeof value === "object" && value !== null && "complete" in value && typeof value.complete === "function") value.complete({ status: "cancelled" });
