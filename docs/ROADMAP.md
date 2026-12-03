@@ -103,3 +103,7 @@ operations; actual host execution and full platform validation are pending.
 - Added tests for usage, quota parsing, dialog identity, invalid responses,
   cancellation, and mocked host event registration. Full real-host and
   cross-platform validation remains pending.
+
+## Stage 14 — Remote session management (provisionally closed)
+Implemented on `feat/14-session-management` in the bridge and GPUI: project session history, Resume/switch, Fork, tree navigation, new conversation, graceful close, Markdown export and a Windows launcher path alongside Unix tmux. See [session management](SESSION-MANAGEMENT.md).
+Development stage provisionally closed at maintainer request; release validation remains open. Carry full build/test checks, real Windows/Omarchy lifecycle validation, Windows launcher verification, automatic replacement-tab focus and local-selector visual parity into the hardening backlog. Neither main branch is changed by this closure.

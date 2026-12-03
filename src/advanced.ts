@@ -5,22 +5,24 @@ import { createHash } from "node:crypto";
 import { dirname, isAbsolute, relative, resolve, sep, join } from "node:path";
 import { promisify } from "node:util";
 import { isObject, isRequestId, MAX_FRAME_BYTES } from "./protocol.ts";
+import { SESSION_READS, SESSION_WRITES, type SessionManagement } from "./session-management.ts";
 
 const exec = promisify(execFile);
 const MAX_TEXT = 12000;
-export const ACTIONS = ["state", "set_model", "set_effort", "files", "read_file", "write_file", "git_status", "git_log", "git_diff", "git_branches", "git_stage", "git_unstage", "rename", "compact", "launch", "dialog_answer", "shell_agents", "shell_profiles", "providers", "profile_apply", "profile_clear", "refresh_credentials", "refresh_usage", "engram"] as const;
+export const ACTIONS = ["state", "set_model", "set_effort", "files", "read_file", "write_file", "git_status", "git_log", "git_diff", "git_branches", "git_stage", "git_unstage", "rename", "compact", "launch", "dialog_answer", "shell_agents", "shell_profiles", "providers", "profile_apply", "profile_clear", "refresh_credentials", "refresh_usage", "engram", ...SESSION_READS, ...SESSION_WRITES] as const;
 export type Action = typeof ACTIONS[number];
 export interface AdvancedRequest { type: "advanced"; id: string; action: Action; value?: string }
 export interface AdvancedResult { type: "advanced_result"; id: string; action: Action; ok: boolean; data?: unknown; error?: string }
 export function isAdvancedRequest(v: unknown): v is AdvancedRequest {
   return isObject(v) && v.type === "advanced" && isRequestId(v.id) &&
     typeof v.action === "string" && (ACTIONS as readonly string[]).includes(v.action) &&
-    (v.value === undefined || (typeof v.value === "string" && Buffer.byteLength(v.value) <= (v.action === "write_file" ? 32000 : 2048) && !v.value.includes("\0")));
+    (v.value === undefined || (typeof v.value === "string" && Buffer.byteLength(v.value) <= (v.action === "write_file" || v.action === "dialog_answer" ? 32000 : 2048) && !v.value.includes("\0")));
 }
 
 export interface ModelChoice { provider: string; id: string; name: string; reasoning: boolean; contextWindow?: number }
 export interface AdvancedHost {
   state(): { models: ModelChoice[]; model: string | null; effort: string | null; levels: string[]; commands: string[]; context: { tokens?: number | null; contextWindow?: number; percent?: number | null } | null; usage?: import("./remote-ui.ts").UsageTotals | null; planLimits?: import("./remote-ui.ts").PlanLimit[]; dialog?: import("./remote-ui.ts").PendingDialog | null; hostPrompt?: { kind: string; title?: string } | null };
+  sessions?: SessionManagement;
   stateDetails?(): Promise<Partial<ReturnType<AdvancedHost["state"]>>>;
   extra?(action: Action, value?: string): Promise<unknown>;
   answerDialog?(value: string): boolean | Promise<boolean>;
@@ -151,7 +153,11 @@ async function git(root: string, action: Action, value?: string): Promise<unknow
 /** Deliberate independent TUI launch, only on Unix with tmux and the installed
  * gentle-shell executable on PATH. No caller-provided command or shell text. */
 export async function launchAgent(cwd: string, id: string): Promise<void> {
-  if (process.platform === "win32") throw new Error("Persistent launcher unavailable on Windows");
+  if (process.platform === "win32") {
+    // Fixed command, no caller-provided shell text. START opens an independent console.
+    await exec("cmd.exe", ["/d", "/c", "start", '""', "gentle-shell"], { cwd, windowsHide: true, windowsVerbatimArguments: true, timeout: 8000, maxBuffer: 8192 });
+    return;
+  }
   await exec("tmux", ["new-session", "-d", "-s", "gentle-" + id, "-c", cwd, "gentle-shell"], { timeout: 8000, maxBuffer: 8192 });
 }
 
@@ -167,7 +173,7 @@ export class AdvancedControl {
   handle(req: AdvancedRequest): Promise<AdvancedResult> {
     const fail = (error: string): AdvancedResult => ({ type: "advanced_result", id: req.id, action: req.action, ok: false, error });
     const fingerprint = JSON.stringify([req.action, req.value]);
-    const read = ["state", "files", "read_file", "git_status", "git_log", "git_diff", "git_branches", "shell_agents", "shell_profiles", "providers", "engram"].includes(req.action);
+    const read = ["state", "files", "read_file", "git_status", "git_log", "git_diff", "git_branches", "shell_agents", "shell_profiles", "providers", "engram", ...SESSION_READS].includes(req.action);
     if (!read) {
       const previous = this.receipts.get(req.id);
       if (previous) return previous.fingerprint === fingerprint ? previous.result : Promise.resolve(fail("Request ID conflict"));
@@ -180,7 +186,7 @@ export class AdvancedControl {
       return Buffer.byteLength(JSON.stringify(response)) <= MAX_FRAME_BYTES ? response : fail("Response too large");
     }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "";
-      const known = ["File changed", "Project is not trusted", "External control disabled", "Agent busy or control disabled", "Model unavailable", "Effort unavailable", "No persistent launcher", "Workspace must be the repository root", "Symbolic links are not supported", "Dialog expired or invalid response", "Gentle Shell owner unavailable", "Engram unavailable on original host", "Invalid Engram request", "Invalid profile request", "Credential refresh unavailable", "Provider usage refresh unavailable"];
+      const known = ["File changed", "Project is not trusted", "External control disabled", "Agent busy or control disabled", "Model unavailable", "Effort unavailable", "No persistent launcher", "Workspace must be the repository root", "Symbolic links are not supported", "Dialog expired or invalid response", "Gentle Shell owner unavailable", "Engram unavailable on original host", "Invalid Engram request", "Invalid profile request", "Credential refresh unavailable", "Provider usage refresh unavailable", "Session operation unavailable", "Invalid session request", "Session changed; refresh first", "Session already active", "Session not found", "Session entry not found", "Conversation export exceeds size limit"];
       return fail(known.includes(message) ? message : "Operation refused or failed on the original host");
     }).finally(() => { if (read) this.activeReads--; });
     if (!read) this.receipts.set(req.id, { fingerprint, result });
@@ -194,8 +200,8 @@ export class AdvancedControl {
       const current = state.models.find(m => `${m.provider}/${m.id}` === state.model);
       const models = current ? [current, ...state.models.filter(m => m !== current)] : state.models;
       return { ...state, models: models.slice(0, 150), commands: state.commands.slice(0, 100),
-        enabled: this.admit(), capabilities: { model: !!host.setModel, effort: !!host.setEffort, rename: !!host.rename, compact: !!host.compact,
-          files: host.trusted(), git: host.trusted(), launch: host.trusted() && host.launchAvailable() && !!host.launch } };
+        enabled: this.admit(), sessionOperation: host.sessions?.latest, capabilities: { model: !!host.setModel, effort: !!host.setEffort, rename: !!host.rename, compact: !!host.compact,
+          files: host.trusted(), git: host.trusted(), sessions: host.trusted() ? host.sessions?.capabilities : undefined, launch: host.trusted() && host.launchAvailable() && !!host.launch } };
     }
     if (!this.admit()) throw new Error("External control disabled");
     if (read) {
@@ -204,6 +210,10 @@ export class AdvancedControl {
         return host.extra(req.action, req.value);
       }
       if (!host.trusted()) throw new Error("Project is not trusted");
+      if (req.action === "session_history" || req.action === "session_tree") {
+        if (!host.sessions) throw new Error("Session operation unavailable");
+        return host.sessions.read(req.action, req.value);
+      }
       if (req.action === "engram") {
         if (!host.extra) throw new Error("Engram unavailable on original host");
         return host.extra(req.action, req.value);
@@ -222,6 +232,10 @@ export class AdvancedControl {
     if (!release) throw new Error("Agent busy or control disabled");
     try {
       switch (req.action) {
+        case "session_new": case "session_resume": case "session_fork": case "session_navigate": case "session_close": case "session_export":
+          if (!host.trusted()) throw new Error("Project is not trusted");
+          if (!host.sessions) throw new Error("Session operation unavailable");
+          return await host.sessions.perform(req.action, req.value);
         case "profile_apply": case "profile_clear": case "refresh_credentials": case "refresh_usage":
           if (!host.extra) throw new Error("Gentle Shell owner unavailable");
           return await host.extra(req.action, req.value);
@@ -245,7 +259,7 @@ export class AdvancedControl {
           await host.compact(); break;
         case "launch":
           if (!host.trusted() || !host.launchAvailable() || !host.launch) throw new Error("No persistent launcher");
-          await host.launch(req.id); return { accepted: true, session: "gentle-" + req.id };
+          await host.launch(req.id); return { accepted: true, session: "gentle-" + req.id, platform: process.platform };
         default: throw new Error("Unsupported action");
       }
       return { accepted: true };

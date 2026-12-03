@@ -10,6 +10,7 @@ import { shellDetails, shellRequest, safeRead, normalizedContext, answerShellQue
 import { RemoteDialogs, sessionUsage, parsePlanLimits, providerLimits, type PlanLimit } from "./remote-ui.ts";
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { SessionManagement } from "./session-management.ts";
 import { localDiagnostics } from "./diagnostics.ts";
 import { registerInstallation } from "./installation.ts";
 
@@ -29,6 +30,7 @@ export function registerBridge(
   let published = false;
   let failure: string | undefined;
   let dialogs: RemoteDialogs | undefined;
+  let sessions: SessionManagement | undefined;
   let hostPrompt: { kind: string; title?: string } | null = null;
   let planLimits: PlanLimit[] = [];
   let planUpdatedAt = 0;
@@ -57,6 +59,7 @@ export function registerBridge(
 
   async function stop(ctx: ExtensionContext): Promise<void> {
     const oldDialogs = dialogs; dialogs = undefined;
+    sessions?.dispose(); sessions = undefined;
     server?.control?.close(); oldDialogs?.cancel();
     hostPrompt = null; planLimits = []; planUpdatedAt = 0;
     liveContext = undefined;
@@ -73,9 +76,10 @@ export function registerBridge(
     catch (error) { report(error, ctx); }
   }
 
-  const executable = (name: string): boolean => process.platform !== "win32" && (process.env.PATH ?? "").split(delimiter).filter(Boolean).some(dir => {
-    try { const path = join(dir, name); accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; }
-  });
+  const executable = (name: string): boolean => (process.env.PATH ?? "").split(delimiter).filter(Boolean).some(dir =>
+    (process.platform === "win32" ? [".exe", ".cmd", ".bat"] : [""]).some(ext => {
+      try { const path = join(dir, name + ext); accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; }
+    }));
 
   // Pi awaits lifecycle handlers. Serialize start/shutdown defensively as well.
   let transition = Promise.resolve();
@@ -96,7 +100,7 @@ export function registerBridge(
       status = "idle";
       const transcript = new Transcript(lifecycle.instanceId, ctx.sessionManager.getBranch());
       const control = new SessionControl({
-        isIdle: () => current().isIdle() && !hostPrompt && !dialogs?.pending,
+        isIdle: () => current().isIdle() && !hostPrompt && !dialogs?.pending && !sessions?.pending,
         hasPendingMessages: () => current().hasPendingMessages(),
         sendPrompt: (text) => {
           // Host versions may return void or a promise. Report asynchronous rejection
@@ -122,11 +126,15 @@ export function registerBridge(
       };
       const currentDialogs = new RemoteDialogs(() => control.isEnabled);
       dialogs = currentDialogs;
+      const management: SessionManagement = new SessionManagement(pi, current, () => control.isEnabled && !hostPrompt && !currentDialogs.pending && sessions === management,
+        () => new Set(registry?.list().map(row => row.sessionId) ?? []));
+      sessions = management;
       const advanced = new AdvancedControl({
+        sessions: management,
         answerDialog: value => currentDialogs.pending ? currentDialogs.answer(value) : answerShellQuestion(pi, current(), value, () => control.isEnabled && dialogs === currentDialogs),
         cwd: ctx.cwd,
         trusted: () => safeRead(() => typeof current().isProjectTrusted === "function" && current().isProjectTrusted(), false),
-        launchAvailable: () => executable("tmux") && executable("gentle-shell"),
+        launchAvailable: () => executable("gentle-shell") && (process.platform === "win32" || executable("tmux")),
         launch: id => launchAgent(ctx.cwd, id),
         stateDetails: async () => {
           const details = await shellDetails(pi, current());
@@ -216,6 +224,10 @@ export function registerBridge(
     handler: async (args, ctx) => {
       if (!ctx.hasUI) return;
       const action = args.trim();
+      if (action.startsWith("dispatch-")) {
+        if (!await sessions?.dispatch(action.slice("dispatch-".length), ctx)) ctx.ui.notify("No matching remote session request", "warning");
+        return;
+      }
       const control = server?.control;
       if (action === "enable" || action === "disable") {
         if (!control) { ctx.ui.notify("Gentle Session Bridge: control unavailable", "warning"); return; }
