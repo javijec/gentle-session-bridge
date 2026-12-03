@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isObject } from "./protocol.ts";
+import { normalizeQuestions, validateFormAnswer, type FormQuestion, type FormAnswer } from "./interaction.ts";
 
 export type UsageTotals = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number | null };
 /** Same cumulative entry sources as Pi's native footer. Unknown cost remains null. */
@@ -69,9 +70,9 @@ export function providerLimits(provider: string, raw: Record<string, string>): P
   return [];
 }
 
-export type DialogKind = "confirm" | "select" | "input" | "ask";
-export interface PendingDialog { id: string; kind: DialogKind; title: string; message: string; options: string[]; descriptions?: string[]; custom?: boolean; cancellable?: boolean }
-export type DialogResult = { status: "answered"; value: boolean | string } | { status: "cancelled" };
+export type DialogKind = "confirm" | "select" | "input" | "ask" | "form";
+export interface PendingDialog { id: string; kind: DialogKind; title: string; message: string; options: string[]; descriptions?: string[]; custom?: boolean; cancellable?: boolean; questions?: FormQuestion[] }
+export type DialogResult = { status: "answered"; value: boolean | string | FormAnswer } | { status: "cancelled" };
 
 /** Cooperative, runtime-local dialogs. The requesting extension explicitly
  * owns the decision; this does not intercept or override another extension's UI. */
@@ -84,13 +85,15 @@ export class RemoteDialogs {
     if (!isObject(value) || typeof value.complete !== "function") return;
     const complete = value.complete as (result: DialogResult) => void;
     const cancel = () => { try { complete({ status: "cancelled" }); } catch { /* extension owns callback */ } };
-    if (!this.enabled() || this.current || !["confirm", "select", "input"].includes(String(value.kind)) ||
+    if (!this.enabled() || this.current || !["confirm", "select", "input", "form"].includes(String(value.kind)) ||
         typeof value.title !== "string" || value.title.length > 160 ||
         (value.message !== undefined && (typeof value.message !== "string" || value.message.length > 2000))) { cancel(); return; }
     const kind = value.kind as DialogKind;
     const options = kind === "select" && Array.isArray(value.options) ? value.options : [];
     if (kind === "select" && (!options.length || options.length > 30 || !options.every(v => typeof v === "string" && v.length <= 160))) { cancel(); return; }
-    const dialog: PendingDialog = { id: randomUUID(), kind, title: value.title, message: typeof value.message === "string" ? value.message : "", options: options as string[] };
+    const questions = kind === "form" ? normalizeQuestions(value.questions) : undefined;
+    if (kind === "form" && !questions) { cancel(); return; }
+    const dialog: PendingDialog = { ...(questions ? {questions} : {}), cancellable: true, id: randomUUID(), kind, title: value.title, message: typeof value.message === "string" ? value.message : "", options: options as string[] };
     const signal = value.signal instanceof AbortSignal ? value.signal : undefined;
     if (signal?.aborted) { cancel(); return; }
     const onAbort = () => this.cancel();
@@ -110,6 +113,14 @@ export class RemoteDialogs {
     if (!isObject(answer) || answer.id !== dialog.id) return false;
     if (answer.cancel === true) { this.cancel(); return true; }
     const v = answer.value;
+    if (dialog.kind === "form") {
+      const result = dialog.questions && validateFormAnswer(v, dialog.questions);
+      if (!result) return false;
+      const pending = this.current;
+      this.current = undefined;
+      pending.finish({status:"answered", value:result});
+      return true;
+    }
     if (dialog.kind === "confirm" ? typeof v !== "boolean" :
         dialog.kind === "select" ? typeof v !== "string" || !dialog.options.includes(v) :
         typeof v !== "string" || v.length > 1000 || v.includes("\0")) return false;
