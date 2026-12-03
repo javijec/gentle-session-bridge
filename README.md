@@ -1,50 +1,166 @@
 # Gentle Session Bridge
 
-An independent Pi extension for attaching multiple clients to the same running agent session, locally or over SSH. Designed for Pi and Gentle Shell, without Pi RPC mode, Desktop Feed, Herdr Core, or a standalone daemon.
+An independent Pi extension that lets multiple clients attach to the same
+running Pi or Gentle Shell session, locally or over SSH. The original host owns
+the agent, its history, and its approvals; disconnecting a client does not stop
+the agent. The bridge does not depend on Pi RPC mode, Desktop Feed, Herdr Core,
+or a standalone daemon.
 
-## Status: stage 7 — Rust client
+## Current capabilities
 
-The extension publishes minimal session metadata and opens a private Unix socket per UI-enabled session. Multiple clients can negotiate protocol v1 and ping the same runtime. Stages 1–5 were validated locally on Linux by the maintainer. External prompts and abort use the original host API, enabled by default for private authenticated clients, with per-runtime revocation. Stage 6 implements SSH discovery and stdio relay; Windows-to-Linux remote access was reported working; real remote prompts and network interruption checks remain pending.
+- **Session discovery:** UI-enabled runtimes publish private, minimal connection
+  metadata and a distinct runtime instance ID. Stale records are cleaned up
+  when a process is known to have exited. A per-account installation locator
+  and packaged CLI support desktop discovery.
+- **Private transport:** protocol v1 uses a per-session Unix socket on Linux and
+  macOS, or an authenticated Named Pipe on Windows. SSH access uses a
+  short-lived stdio relay under the remote account, not a public TCP listener.
+- **History and streaming:** clients can request snapshots of the bounded
+  authoritative history projection and subscribe to ordered host events.
+  Watchers can resume from retained sequence numbers or receive a replacement
+  snapshot when replay is unavailable.
+- **External control:** authenticated clients can send text prompts and request
+  aborts through the original host API. Requests have IDs and receipts; a
+  receipt confirms admission, not model completion. Desktop aborts can target a
+  specific turn to avoid stopping a newer one.
+- **Desktop integration interfaces:** the CLI exposes discovery, attachment,
+  bounded transcript streaming, prompt, guarded abort, and advanced-operation
+  helpers. The independent Rust client in `rust-client/` implements protocol v1
+  and uses the Node CLI for discovery and transport; it is not a native-only
+  transport.
+- **Advanced operations (initial implementation):** subject to host capabilities and project trust,
+  clients can inspect and select models or reasoning effort, rename or compact
+  a session, browse and edit small project files with revision checks, and
+  inspect Git status, history, diffs and branches or stage/unstage a file.
+  An explicitly requested separate TUI launch is available on Unix with
+  `tmux` and `gentle-shell`; attaching never starts another agent.
 
-## Development
+The bridge does not forward arbitrary shell or extension commands. Ordinary
+host dialogs and approvals remain in the original TUI; only extensions that
+explicitly cooperate with the bridge can delegate supported dialogs. See the
+[roadmap](docs/ROADMAP.md) for details and remaining work.
 
-Use Node.js 24+ and npm. Development checks run locally; GitHub Actions CI is disabled. Linux and Windows local host operation have been reported working. Windows-to-Linux SSH discovery works; real remote prompts, reverse SSH and reconnection remain pending. macOS is implemented but untested. Windows uses an authenticated Named Pipe; macOS uses a private Unix socket.
+## Security and control
+
+**External control is enabled by default** when a UI-enabled runtime loads the
+extension. Any client with access to its private same-user socket or
+authenticated Windows pipe can send control requests while it is enabled;
+there is no per-client grant. Do not expose the transport outside that trust
+boundary. In the original TUI:
+
+```text
+/gentle-session-bridge disable
+/gentle-session-bridge enable
+```
+
+Disabling revokes new control requests for the current runtime, not an already
+dispatched turn or transcript access. A new runtime starts enabled again. Host input hooks and
+approvals still apply. Busy prompts are rejected rather than queued, and
+mutations are not automatically retried. If a receipt is lost, inspect the
+authoritative transcript before deciding whether to retry. See
+[control](docs/CONTROL.md) for request IDs, limits and recovery.
+
+## Getting started
+
+Use Node.js 24+ and npm. From a checkout:
 
 ```sh
 npm run validate -- --install # first run or after dependency changes
 npm run validate             # subsequent runs
 ```
 
-Optional live smoke tests against a running idle TUI: `npm run validate -- --live` or `npm run validate -- --live INSTANCE_ID --prompt` (one real model prompt; explicit opt-in). See [validation](docs/VALIDATION.md).
+Start a disposable session with the extension:
 
-From a local checkout, run `pi -e ./src/index.ts` or `gentle-shell -e ./src/index.ts`. For package installation, use `pi install ./` or `gentle-shell install ./` from the checkout, then start a fresh session. Run `/gentle-session-bridge` to check that the extension loaded. These are intended smoke-test commands, not a verified host integration.
+```sh
+pi -e ./src/index.ts
+# or
+gentle-shell -e ./src/index.ts
+```
 
-To list sessions from another terminal, run `npm run --silent sessions`. See [discovery](docs/DISCOVERY.md) for the registry schema and smoke tests.
+Alternatively, install from the checkout with `pi install ./` or
+`gentle-shell install ./`, then start a fresh session. Run
+`/gentle-session-bridge` in the original TUI to check bridge status.
 
-To test the connection, run `npm run --silent bridge -- ping INSTANCE_ID` or `npm run --silent bridge -- connect INSTANCE_ID`. See [IPC](docs/IPC.md).
+In another terminal, using the same OS account:
 
-Run `npm run --silent bridge -- history INSTANCE_ID` for a snapshot or `npm run --silent bridge -- watch INSTANCE_ID` for a snapshot followed by JSON event lines. See [transcript](docs/TRANSCRIPT.md).
+```sh
+npm run --silent sessions
+npm run --silent bridge -- ping INSTANCE_ID
+npm run --silent bridge -- history INSTANCE_ID
+npm run --silent bridge -- watch INSTANCE_ID
+npm run --silent bridge -- chat INSTANCE_ID
+# Or send one prompt or request an abort:
+npm run --silent bridge -- send INSTANCE_ID "hello"
+npm run --silent bridge -- abort INSTANCE_ID
+```
 
-External prompts are enabled by default. Use `/gentle-session-bridge disable` in the original TUI to revoke control for the current runtime, or `/gentle-session-bridge enable` to restore it. To send, use `npm run --silent bridge -- chat INSTANCE_ID` or `send INSTANCE_ID "prompt"`. See [control](docs/CONTROL.md).
+`watch` emits a snapshot followed by JSON event lines; `chat` provides an
+interactive client. The packaged `gentle-session-bridge` CLI and installation
+locator are described in [installation discovery](docs/INSTALLATION.md).
 
-Remote access: `npm run --silent bridge -- remote HOST /absolute/remote/path/src/cli.ts list`. Use the same prefix for history, watch, send, abort and chat. See [SSH](docs/SSH.md). To validate remote prompts from any client platform, use `npm run validate -- --ssh HOST REMOTE_CLI --live INSTANCE_ID --prompt` with a disposable TUI with control enabled.
+## Remote access
 
-The independent Rust client is in `rust-client/`; see [Rust client](docs/RUST_CLIENT.md) for build, smoke tests and integration boundaries.
+SSH requires a verified host key, noninteractive authentication, Node.js 24+
+and the bridge on the remote host. The remote TUI and SSH account must see the
+same registry. For example:
 
-See [architecture](docs/ARCHITECTURE.md), [protocol](docs/PROTOCOL.md) and [roadmap](docs/ROADMAP.md).
+```sh
+npm run --silent bridge -- remote HOST /absolute/remote/path/src/cli.ts list
+npm run --silent bridge -- remote HOST /absolute/remote/path/src/cli.ts watch INSTANCE_ID
+npm run --silent bridge -- remote HOST /absolute/remote/path/src/cli.ts send INSTANCE_ID "hello"
+```
 
-Stage 8G.1 adds a per-account installation locator automatically registered by the extension and a packaged CLI. See [installation discovery](docs/INSTALLATION.md).
+The same prefix supports `ping`, `history`, `chat`, and `abort`. Remote watch
+can reconnect to the same instance; control requests are never automatically
+retried. See [SSH](docs/SSH.md) for prerequisites, platform-specific paths and
+validation.
 
-### Desktop attachment helper (stage 8E)
+## Rust and desktop clients
 
-Build `cargo build --manifest-path rust-client/Cargo.toml --locked --bin gentle-bridge-discovery`. The helper accepts `attach INSTANCE_ID` or `remote-attach HOST REMOTE_CLI INSTANCE_ID`, in addition to existing list operations. It emits one JSON acknowledgement after hello and ping, keeps the authenticated client alive with pings, and disconnects when stdin closes or receives a byte. It never sends prompts, aborts, or terminates the agent. A failed connection exits unsuccessfully; reconnect is explicit.
+The Rust crate exposes discovery, connections, history, streaming and control
+without spawning an agent. It requires Node.js and the bridge CLI for its
+short-lived discovery and relay helpers. Build the desktop attachment helper
+and run its integration tests with:
 
-### Stage 8F — automated desktop attachment checks
+```sh
+cargo build --manifest-path rust-client/Cargo.toml --locked --bin gentle-bridge-discovery
+cargo test --manifest-path rust-client/Cargo.toml --locked --test desktop_attachment
+```
 
-Run `cargo test --manifest-path rust-client/Cargo.toml --locked --test desktop_attachment`
-with Node.js 24+ on PATH. The integration tests launch the built discovery
-helper against a synthetic protocol-v1 relay. They verify independent
-attachments and reattachment, rejected handshake identity, cancellation of a
-pending handshake, and heartbeat failure followed by explicit retry. No Pi,
-SSH, API credentials, live agent or model prompt is involved. Real local and
-SSH smoke tests remain distinct from this automated suite.
+The helper supports `attach INSTANCE_ID` and
+`remote-attach HOST REMOTE_CLI INSTANCE_ID`. It acknowledges a successful
+handshake and ping, keeps the connection alive, and detaches when stdin closes
+or receives a byte. It does not send prompts, abort or terminate the agent.
+Reconnection after failure is explicit. See [Rust client](docs/RUST_CLIENT.md)
+and [installation discovery](docs/INSTALLATION.md) for the library and desktop
+interfaces.
+
+## Validation and project status
+
+Development validation is local; GitHub Actions CI is disabled. The default
+`npm run validate` checks TypeScript, runs the automated suite, builds the CLI
+and performs an npm package dry-run. It does not require a real agent or send a
+model prompt.
+
+Optional real-host checks use an existing idle, disposable TUI:
+
+```sh
+npm run validate -- --live
+# Explicitly opt in to one real model prompt:
+npm run validate -- --live INSTANCE_ID --prompt
+# Remote equivalent:
+npm run validate -- --ssh HOST REMOTE_CLI --live INSTANCE_ID --prompt
+```
+
+The maintainer reports local Linux validation for stages 1–5, working local
+operation on Windows, and Windows-to-Linux SSH discovery. Real remote prompts,
+reverse SSH, network interruption and macOS validation remain pending. Desktop
+and advanced-operation automated fixtures do not replace real-host, approval,
+UI and cross-platform smoke tests. The Rust attachment tests above use a
+synthetic relay; they do not exercise a real host or SSH connection. See [validation](docs/VALIDATION.md),
+[platforms](docs/PLATFORMS.md) and the [roadmap](docs/ROADMAP.md) for the
+current boundaries.
+
+More details: [architecture](docs/ARCHITECTURE.md),
+[discovery](docs/DISCOVERY.md), [IPC](docs/IPC.md),
+[transcript](docs/TRANSCRIPT.md) and [protocol](docs/PROTOCOL.md).
