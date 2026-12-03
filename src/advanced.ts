@@ -155,7 +155,7 @@ async function git(root: string, action: Action, value?: string): Promise<unknow
 export async function launchAgent(cwd: string, id: string): Promise<void> {
   if (process.platform === "win32") {
     // Fixed command, no caller-provided shell text. START opens an independent console.
-    await exec("cmd.exe", ["/d", "/c", "start", \"\", "gentle-shell"], { cwd, windowsHide: true, timeout: 8000, maxBuffer: 8192 });
+    await exec("cmd.exe", ["/d", "/c", "start", '""', "gentle-shell"], { cwd, windowsHide: true, windowsVerbatimArguments: true, timeout: 8000, maxBuffer: 8192 });
     return;
   }
   await exec("tmux", ["new-session", "-d", "-s", "gentle-" + id, "-c", cwd, "gentle-shell"], { timeout: 8000, maxBuffer: 8192 });
