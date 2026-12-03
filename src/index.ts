@@ -6,6 +6,7 @@ import { IpcServer } from "./ipc-server.ts";
 import { Transcript } from "./transcript.ts";
 import { SessionControl } from "./control.ts";
 import { AdvancedControl, launchAgent } from "./advanced.ts";
+import { shellDetails, shellRequest, safeRead, normalizedContext } from "./shell-owner.ts";
 import { RemoteDialogs, sessionUsage, parsePlanLimits, providerLimits, type PlanLimit } from "./remote-ui.ts";
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -31,6 +32,7 @@ export function registerBridge(
   let hostPrompt: { kind: string; title?: string } | null = null;
   let planLimits: PlanLimit[] = [];
   let planUpdatedAt = 0;
+  let liveContext: ExtensionContext | undefined;
 
   function report(error: unknown, ctx: ExtensionContext): void {
     const message = error instanceof Error ? error.message : String(error);
@@ -57,6 +59,7 @@ export function registerBridge(
     const oldDialogs = dialogs; dialogs = undefined;
     server?.control?.close(); oldDialogs?.cancel();
     hostPrompt = null; planLimits = []; planUpdatedAt = 0;
+    liveContext = undefined;
     const oldServer = server;
     const oldRegistry = registry;
     const oldLife = lifecycle;
@@ -84,6 +87,8 @@ export function registerBridge(
   pi.on("session_start", (_event, ctx) => lifecycleTask(async () => {
     await stop(ctx);
     if (!ctx.hasUI) return;
+    liveContext = ctx;
+    const current = () => liveContext ?? ctx;
     try {
       registry = makeRegistry();
       registry.list();
@@ -91,21 +96,23 @@ export function registerBridge(
       status = "idle";
       const transcript = new Transcript(lifecycle.instanceId, ctx.sessionManager.getBranch());
       const control = new SessionControl({
-        isIdle: () => ctx.isIdle() && !hostPrompt && !dialogs?.pending,
-        hasPendingMessages: () => ctx.hasPendingMessages(),
+        isIdle: () => current().isIdle() && !hostPrompt && !dialogs?.pending,
+        hasPendingMessages: () => current().hasPendingMessages(),
         sendPrompt: (text) => {
           // Host versions may return void or a promise. Report asynchronous rejection
           // without releasing the dispatch reservation or retrying the request.
           void Promise.resolve(pi.sendUserMessage(text)).catch((error: unknown) => report(error, ctx));
         },
-        abort: () => { ctx.abort(); },
+        abort: () => { current().abort(); },
       });
       const models = () => {
-        const scoped = ctx.scopedModels ?? [];
-        return scoped.length ? scoped.map(entry => entry.model) : (ctx.modelRegistry?.getAvailable() ?? []);
+        const host = current();
+        return safeRead(() => { const scoped = host.scopedModels ?? [];
+          return scoped.length ? scoped.map(entry => entry.model) : (host.modelRegistry?.getAvailable() ?? []);
+        }, []);
       };
       const levels = (): ReturnType<ExtensionAPI["getThinkingLevel"]>[] => {
-        const model = ctx.model;
+        const model = current().model;
         if (!model?.reasoning) return ["off"];
         const candidates: ReturnType<ExtensionAPI["getThinkingLevel"]>[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
         return candidates.filter(level => {
@@ -118,17 +125,19 @@ export function registerBridge(
       const advanced = new AdvancedControl({
         answerDialog: value => currentDialogs.answer(value),
         cwd: ctx.cwd,
-        trusted: () => typeof ctx.isProjectTrusted === "function" && ctx.isProjectTrusted(),
+        trusted: () => safeRead(() => typeof current().isProjectTrusted === "function" && current().isProjectTrusted(), false),
         launchAvailable: () => executable("tmux") && executable("gentle-shell"),
         launch: id => launchAgent(ctx.cwd, id),
+        stateDetails: () => shellDetails(pi, current()),
+        extra: (action, value) => shellRequest(pi, current(), action, value),
         state: () => ({
-          models: models().map(m => ({ provider: m.provider, id: m.id, name: m.name, reasoning: m.reasoning })),
-          model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null,
-          effort: typeof pi.getThinkingLevel === "function" ? pi.getThinkingLevel() : null,
+          models: models().map(m => ({ provider: m.provider, id: m.id, name: m.name || m.id, reasoning: m.reasoning === true })),
+          model: current().model ? `${current().model!.provider}/${current().model!.id}` : null,
+          effort: safeRead(() => typeof pi.getThinkingLevel === "function" ? pi.getThinkingLevel() : null, null),
           levels: levels(),
-          commands: typeof pi.getCommands === "function" ? pi.getCommands().map(c => c.name) : [],
-          context: typeof ctx.getContextUsage === "function" ? ctx.getContextUsage() ?? null : null,
-          usage: typeof ctx.sessionManager.getEntries === "function" ? sessionUsage(ctx.sessionManager.getEntries()) : null,
+          commands: safeRead(() => typeof pi.getCommands === "function" ? pi.getCommands().map(c => c.name) : [], []),
+          context: normalizedContext(safeRead(() => current().getContextUsage?.(), undefined)),
+          usage: safeRead(() => sessionUsage(current().sessionManager.getEntries?.() ?? current().sessionManager.getBranch()), null),
           planLimits: Date.now() - planUpdatedAt <= 300000 ? planLimits.filter(limit => limit.resetAt === undefined || limit.resetAt > Date.now()) : [],
           dialog: currentDialogs.pending,
           hostPrompt,
@@ -137,7 +146,7 @@ export function registerBridge(
           const model = models().find(m => `${m.provider}/${m.id}` === key);
           if (!model) return false;
           const ok = await pi.setModel(model);
-          if (ok) publish(ctx, model);
+          if (ok) publish(current(), model);
           return ok;
         } } : {}),
         ...(typeof pi.setThinkingLevel === "function" ? { setEffort: (level: string) => {
@@ -147,7 +156,7 @@ export function registerBridge(
         } } : {}),
         ...(typeof pi.setSessionName === "function" ? { rename: (name: string) => pi.setSessionName(name) } : {}),
         ...(typeof ctx.compact === "function" ? { compact: () => new Promise<void>((resolve, reject) => {
-          ctx.compact({ onComplete: () => resolve(), onError: reject });
+          current().compact({ onComplete: () => resolve(), onError: reject });
         }) } : {}),
       }, () => control.isEnabled, () => control.reserveAdvanced());
       // Control starts enabled; the original TUI can revoke it for this runtime.
@@ -160,8 +169,9 @@ export function registerBridge(
     } catch (error) { report(error, ctx); await stop(ctx); }
   }));
   pi.on("session_shutdown", (_event, ctx) => lifecycleTask(() => stop(ctx)));
-  pi.on("agent_start", (_event, ctx) => { status = "working"; publish(ctx); server?.control?.agentStarted(); server?.transcript.agent(true); });
+  pi.on("agent_start", (_event, ctx) => { liveContext = ctx; status = "working"; publish(ctx); server?.control?.agentStarted(); server?.transcript.agent(true); });
   pi.on("agent_end", (_event, ctx) => {
+    liveContext = ctx;
     server?.control?.agentEnded();
     status = "idle"; publish(ctx);
     server?.transcript.reconcile(ctx.sessionManager.getBranch());
@@ -176,11 +186,13 @@ export function registerBridge(
   pi.on("session_tree", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch()); });
   pi.on("session_compact", (_event, ctx) => { server?.transcript.reconcile(ctx.sessionManager.getBranch(), true, true); });
   pi.on("model_select", (event, ctx) => {
+    liveContext = ctx;
     planLimits = []; planUpdatedAt = 0;
     publish(ctx, event.model);
   });
   pi.on("after_provider_response", (event, ctx) => {
     if (!server || !ctx.model) return;
+    liveContext = ctx;
     const limits = providerLimits(ctx.model.provider, event.headers);
     if (limits.length) { planLimits = limits; planUpdatedAt = Date.now(); }
   });

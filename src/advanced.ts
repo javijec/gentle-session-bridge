@@ -8,7 +8,7 @@ import { isObject, isRequestId, MAX_FRAME_BYTES } from "./protocol.ts";
 
 const exec = promisify(execFile);
 const MAX_TEXT = 12000;
-export const ACTIONS = ["state", "set_model", "set_effort", "files", "read_file", "write_file", "git_status", "git_log", "git_diff", "git_branches", "git_stage", "git_unstage", "rename", "compact", "launch", "dialog_answer"] as const;
+export const ACTIONS = ["state", "set_model", "set_effort", "files", "read_file", "write_file", "git_status", "git_log", "git_diff", "git_branches", "git_stage", "git_unstage", "rename", "compact", "launch", "dialog_answer", "shell_agents", "shell_profiles", "providers", "profile_apply", "profile_clear", "refresh_credentials", "refresh_usage", "engram"] as const;
 export type Action = typeof ACTIONS[number];
 export interface AdvancedRequest { type: "advanced"; id: string; action: Action; value?: string }
 export interface AdvancedResult { type: "advanced_result"; id: string; action: Action; ok: boolean; data?: unknown; error?: string }
@@ -21,6 +21,8 @@ export function isAdvancedRequest(v: unknown): v is AdvancedRequest {
 export interface ModelChoice { provider: string; id: string; name: string; reasoning: boolean }
 export interface AdvancedHost {
   state(): { models: ModelChoice[]; model: string | null; effort: string | null; levels: string[]; commands: string[]; context: { tokens?: number | null; contextWindow?: number; percent?: number | null } | null; usage?: import("./remote-ui.ts").UsageTotals | null; planLimits?: import("./remote-ui.ts").PlanLimit[]; dialog?: import("./remote-ui.ts").PendingDialog | null; hostPrompt?: { kind: string; title?: string } | null };
+  stateDetails?(): Promise<Partial<ReturnType<AdvancedHost["state"]>>>;
+  extra?(action: Action, value?: string): Promise<unknown>;
   answerDialog?(value: string): boolean;
   setModel?(key: string): Promise<boolean>;
   setEffort?(level: string): void;
@@ -165,7 +167,7 @@ export class AdvancedControl {
   handle(req: AdvancedRequest): Promise<AdvancedResult> {
     const fail = (error: string): AdvancedResult => ({ type: "advanced_result", id: req.id, action: req.action, ok: false, error });
     const fingerprint = JSON.stringify([req.action, req.value]);
-    const read = ["state", "files", "read_file", "git_status", "git_log", "git_diff", "git_branches"].includes(req.action);
+    const read = ["state", "files", "read_file", "git_status", "git_log", "git_diff", "git_branches", "shell_agents", "shell_profiles", "providers", "engram"].includes(req.action);
     if (!read) {
       const previous = this.receipts.get(req.id);
       if (previous) return previous.fingerprint === fingerprint ? previous.result : Promise.resolve(fail("Request ID conflict"));
@@ -178,7 +180,7 @@ export class AdvancedControl {
       return Buffer.byteLength(JSON.stringify(response)) <= MAX_FRAME_BYTES ? response : fail("Response too large");
     }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "";
-      const known = ["File changed", "Project is not trusted", "External control disabled", "Agent busy or control disabled", "Model unavailable", "Effort unavailable", "No persistent launcher", "Workspace must be the repository root", "Symbolic links are not supported", "Dialog expired or invalid response"];
+      const known = ["File changed", "Project is not trusted", "External control disabled", "Agent busy or control disabled", "Model unavailable", "Effort unavailable", "No persistent launcher", "Workspace must be the repository root", "Symbolic links are not supported", "Dialog expired or invalid response", "Gentle Shell owner unavailable", "Engram unavailable on original host", "Invalid Engram request", "Invalid profile request", "Credential refresh unavailable", "Provider usage refresh unavailable"];
       return fail(known.includes(message) ? message : "Operation refused or failed on the original host");
     }).finally(() => { if (read) this.activeReads--; });
     if (!read) this.receipts.set(req.id, { fingerprint, result });
@@ -187,14 +189,25 @@ export class AdvancedControl {
   private async perform(req: AdvancedRequest, read: boolean): Promise<unknown> {
     const host = this.host;
     if (req.action === "state") {
-      const state = host.state();
-      return { ...state, models: state.models.slice(0, 150), commands: state.commands.slice(0, 100),
+      const state = { ...host.state(), ...await host.stateDetails?.() };
+      // Keep the selected model even if a large registry needs truncating.
+      const current = state.models.find(m => `${m.provider}/${m.id}` === state.model);
+      const models = current ? [current, ...state.models.filter(m => m !== current)] : state.models;
+      return { ...state, models: models.slice(0, 150), commands: state.commands.slice(0, 100),
         enabled: this.admit(), capabilities: { model: !!host.setModel, effort: !!host.setEffort, rename: !!host.rename, compact: !!host.compact,
           files: host.trusted(), git: host.trusted(), launch: host.trusted() && host.launchAvailable() && !!host.launch } };
     }
     if (!this.admit()) throw new Error("External control disabled");
     if (read) {
+      if (req.action === "shell_agents" || req.action === "shell_profiles" || req.action === "providers") {
+        if (!host.extra) throw new Error("Gentle Shell owner unavailable");
+        return host.extra(req.action, req.value);
+      }
       if (!host.trusted()) throw new Error("Project is not trusted");
+      if (req.action === "engram") {
+        if (!host.extra) throw new Error("Engram unavailable on original host");
+        return host.extra(req.action, req.value);
+      }
       if (req.action === "files") return projectFiles(host.cwd, req.value ?? "");
       if (req.action === "read_file") return projectRead(host.cwd, req.value ?? "");
       return git(host.cwd, req.action);
@@ -209,6 +222,9 @@ export class AdvancedControl {
     if (!release) throw new Error("Agent busy or control disabled");
     try {
       switch (req.action) {
+        case "profile_apply": case "profile_clear": case "refresh_credentials": case "refresh_usage":
+          if (!host.extra) throw new Error("Gentle Shell owner unavailable");
+          return await host.extra(req.action, req.value);
         case "set_model":
           if (!host.setModel || !host.state().models.some(m => m.provider + "/" + m.id === req.value) || !await host.setModel(req.value!)) throw new Error("Model unavailable");
           break;

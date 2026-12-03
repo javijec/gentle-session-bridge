@@ -46,7 +46,7 @@ export function providerLimits(provider: string, raw: Record<string, string>): P
   const row = (label: string, percent: number | undefined, seconds: number | undefined): PlanLimit[] =>
     percent === undefined || percent > 100 ? [] : [{ provider, label, percent,
       ...(seconds !== undefined && Number.isSafeInteger(seconds * 1000) && seconds > 0 ? { resetAt: seconds * 1000 } : {}) }];
-  if (provider === "openai-codex") {
+  if (provider === "openai-codex" || provider === "openai") {
     return ["primary", "secondary"].flatMap(slot => {
       const prefix = "x-codex-" + slot + "-";
       const minutes = numeric(prefix + "window-minutes");
