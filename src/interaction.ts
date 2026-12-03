@@ -27,7 +27,7 @@ export function normalizeQuestions(raw: unknown): FormQuestion[] | undefined {
         !descriptions.every(d => typeof d === "string" && d.length <= 2000 && !d.includes("\0"))) return undefined;
     questions.push({title:q.title, options:[...q.options] as string[], descriptions:[...descriptions] as string[], multi:q.multi, custom:q.custom});
   }
-  return questions;
+  return Buffer.byteLength(JSON.stringify(questions)) <= 16000 ? questions : undefined;
 }
 export function validateFormAnswer(raw: unknown, questions: readonly FormQuestion[]): FormAnswer | undefined {
   if (!isObject(raw) || Object.keys(raw).length !== 1 || !Array.isArray(raw.answers) ||
@@ -43,5 +43,5 @@ export function validateFormAnswer(raw: unknown, questions: readonly FormQuestio
     if (!q.multi && p.options.length + Number(p.text !== undefined) !== 1) return undefined;
     answers.push({options:[...p.options].sort((a,b)=>a-b) as number[], ...(typeof p.text === "string" ? {text:p.text} : {})});
   }
-  return {answers};
+  return Buffer.byteLength(JSON.stringify({answers})) <= 24000 ? {answers} : undefined;
 }

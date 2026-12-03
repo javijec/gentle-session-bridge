@@ -41,3 +41,7 @@ test("first-party forms require explicit owner admission and a live extended han
   assert.equal(replyShellQuestion(safe,JSON.stringify({id,value:good}),get),true);
   assert.equal(pendingShellQuestion(safe,get),undefined);
 });
+
+test("form descriptors respect transport budget",()=>{
+  assert.equal(normalizeQuestions(Array.from({length:8},()=>({title:"x".repeat(4000),options:["a"],multi:false,custom:false}))),undefined);
+});

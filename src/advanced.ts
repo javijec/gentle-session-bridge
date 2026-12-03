@@ -15,7 +15,7 @@ export interface AdvancedResult { type: "advanced_result"; id: string; action: A
 export function isAdvancedRequest(v: unknown): v is AdvancedRequest {
   return isObject(v) && v.type === "advanced" && isRequestId(v.id) &&
     typeof v.action === "string" && (ACTIONS as readonly string[]).includes(v.action) &&
-    (v.value === undefined || (typeof v.value === "string" && Buffer.byteLength(v.value) <= (v.action === "write_file" ? 32000 : 2048) && !v.value.includes("\0")));
+    (v.value === undefined || (typeof v.value === "string" && Buffer.byteLength(v.value) <= (v.action === "write_file" || v.action === "dialog_answer" ? 32000 : 2048) && !v.value.includes("\0")));
 }
 
 export interface ModelChoice { provider: string; id: string; name: string; reasoning: boolean; contextWindow?: number }

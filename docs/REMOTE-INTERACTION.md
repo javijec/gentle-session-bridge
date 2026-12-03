@@ -30,3 +30,21 @@ owner's permission checks.
 
 Validation: npm run typecheck; npm test; test with a disposable session, including
 stale IDs, disconnect/reconnect, owner completion in terminal, abort, and disable.
+
+## First-party owner adapter
+
+`patches/gentle-shell-stage11.patch` is a reviewable implementation for
+Gentleman-Programming/gentle-shell at commit 77e6c485c61e2ae01b6584c7c849dfafabedc9c9.
+It changes the owner's feed and completion handle, not the existing desktop
+RPC permission or action rules. From a source checkout at a compatible commit:
+
+    git apply --check /path/to/gentle-session-bridge/patches/gentle-shell-stage11.patch
+    git apply /path/to/gentle-session-bridge/patches/gentle-shell-stage11.patch
+    pnpm run typecheck
+
+Rebuild and load the changed runtime before testing native questionnaires. The
+bridge cannot apply this patch to an already running third-party host.
+
+Transport: descriptors have a 16 KB JSON budget; whole answers have a 24 KB
+JSON budget and dialog_answer accepts a 32 KB value (the enclosing 64 KB frame
+limit still applies).
