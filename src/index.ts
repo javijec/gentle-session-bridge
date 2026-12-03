@@ -126,7 +126,7 @@ export function registerBridge(
       };
       const currentDialogs = new RemoteDialogs(() => control.isEnabled);
       dialogs = currentDialogs;
-      const management = new SessionManagement(pi, current, () => control.isEnabled && !hostPrompt && !currentDialogs.pending && sessions === management,
+      const management: SessionManagement = new SessionManagement(pi, current, () => control.isEnabled && !hostPrompt && !currentDialogs.pending && sessions === management,
         () => new Set(registry?.list().map(row => row.sessionId) ?? []));
       sessions = management;
       const advanced = new AdvancedControl({

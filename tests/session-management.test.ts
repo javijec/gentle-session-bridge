@@ -14,7 +14,7 @@ test("tree reports branches and fork eligibility without recursion",()=>{
 });
 test("lifecycle dispatch uses an unguessable one-use ticket and owner context",async()=>{
   let dispatched="";let calls=0;
-  const pi={getCommands:()=>[{name:"gentle-session-bridge"}],sendUserMessage:(s:string)=>{dispatched=s;}};
+  const pi={getCommands:()=>[{name:"gentle-session-bridge",source:"extension"}],sendUserMessage:(s:string)=>{dispatched=s;}};
   const ctx={cwd:process.cwd(),isIdle:()=>true,hasPendingMessages:()=>false,isProjectTrusted:()=>true,sessionManager:{getSessionId:()=>"s"},newSession:async()=>{calls++;return {cancelled:false}}};
   const manager=new SessionManagement(pi as unknown as ExtensionAPI,()=>ctx as unknown as ExtensionContext,()=>true,()=>new Set());
   try {
@@ -31,8 +31,26 @@ test("lifecycle dispatch uses an unguessable one-use ticket and owner context",a
 });
 test("disabled controller cancels queued operations before dispatch",async()=>{
   let enabled=true;let sent=0;
-  const pi={getCommands:()=>[{name:"gentle-session-bridge"}],sendUserMessage:()=>{sent++;}};
+  const pi={getCommands:()=>[{name:"gentle-session-bridge",source:"extension"}],sendUserMessage:()=>{sent++;}};
   const ctx={isIdle:()=>true,hasPendingMessages:()=>false,sessionManager:{getSessionId:()=>"s"}};
   const manager=new SessionManagement(pi as unknown as ExtensionAPI,()=>ctx as unknown as ExtensionContext,()=>enabled,()=>new Set());
   try {await manager.perform("session_new",'{"sessionId":"s"}');enabled=false;await new Promise(r=>setTimeout(r,180));assert.equal(sent,0);assert.equal(manager.latest?.status,"cancelled");}finally{manager.dispose();}
+});
+
+test("session history exposes only page metadata and blocks already active sessions",async()=>{
+  const files=Array.from({length:45},(_,i)=>({id:"saved-"+i,path:"/private/session-"+i+".jsonl",cwd:"/project",modified:new Date("2026-01-01"),messageCount:1,firstMessage:"Hello"}));
+  const pi={getCommands:()=>[{name:"gentle-session-bridge",source:"extension"}],sendUserMessage:()=>{}};
+  const ctx={cwd:"/project",sessionManager:{getSessionId:()=>"s",getSessionDir:()=>"/private"}};
+  const manager=new SessionManagement(pi as unknown as ExtensionAPI,()=>ctx as unknown as ExtensionContext,()=>true,()=>new Set(["saved-41"]),async()=>files);
+  try {
+    const result=await manager.read("session_history",'{"offset":40}') as {rows:{id:string;active:boolean}[];total:number};
+    assert.equal(result.total,45);assert.equal(result.rows.length,5);assert.equal(result.rows[1]?.active,true);
+    assert.ok(!JSON.stringify(result).includes("/private"));
+    await assert.rejects(manager.perform("session_resume",'{"sessionId":"s","target":"saved-41"}'),/already active/);
+  }finally{manager.dispose();}
+});
+test("tree pagination and active branches remain consistent",()=>{
+  const entries=Array.from({length:45},(_,i)=>({id:"e"+i,parentId:i===0?null:"e"+(i-1),type:"message",message:{role:"user",content:"x"}}));
+  const result=treeRows(entries,"e44",40);
+  assert.equal(result.total,45);assert.equal(result.rows.length,5);assert.equal(result.rows[0]?.depth,40);assert.equal(result.rows[4]?.leaf,true);
 });

@@ -13,7 +13,7 @@ const PAGE_SIZE = 40;
 const MAX_EXPORT_BYTES = 8 * 1024 * 1024;
 type Operation = {action:LifecycleAction; status:"accepted"|"running"|"completed"|"cancelled"|"failed"; message?:string};
 type Target = {sessionId:string; target?:string; position?:"before"|"at"; summarize?:boolean};
-type SessionRow = {id:string; name:string; modified:string; messageCount:number; firstMessage:string; active:boolean; current:boolean};
+type SessionRow = {id:string; name:string; modified:string; messageCount:number; active:boolean; current:boolean};
 type SessionFile = {id:string; path:string; cwd:string; name?:string; modified:Date; messageCount:number; firstMessage:string};
 type Entry = {id:string;parentId:string|null;type:string;timestamp?:string;message?:unknown};
 type Ticket = {token:string;action:LifecycleAction;args:Target;path?:string;timer?:ReturnType<typeof setTimeout>;expires?:ReturnType<typeof setTimeout>};
@@ -22,7 +22,7 @@ function clip(value:unknown, length:number):string {
   return typeof value==="string" ? value.slice(0,length).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,"") : "";
 }
 function identifier(value:unknown):value is string {
-  return typeof value==="string" && /^[A-Za-z0-9_-]{1,256}$/.test(value);
+  return typeof value==="string" && /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,254}[A-Za-z0-9])?$/.test(value);
 }
 function parseObject(raw:string|undefined):Record<string,unknown> {
   let v:unknown;
@@ -68,10 +68,10 @@ export function treeRows(entries:readonly Entry[], leaf:string|null, offset:numb
   for(let at=leaf;at && !active.has(at);at=byId.get(at)?.parentId??null) active.add(at);
   // Entries are normally chronological with parents first. No recursive walk of untrusted graphs.
   for(const e of entries) depths.set(e.id,e.parentId?Math.min(50,(depths.get(e.parentId)??0)+1):0);
-  const rows=entries.map(e=>({id:e.id,parentId:e.parentId,depth:depths.get(e.id)??0,type:e.type,
+  const rows=entries.slice(offset,offset+PAGE_SIZE).map(e=>({id:e.id,parentId:e.parentId,depth:depths.get(e.id)??0,type:e.type,
     role:isObject(e.message)?clip(e.message.role,40):"",preview:messageText(e.message,220),
     active:active.has(e.id),leaf:e.id===leaf,forkable:e.type==="message"&&isObject(e.message)&&e.message.role==="user"}));
-  return {rows:rows.slice(offset,offset+PAGE_SIZE),offset,total:rows.length,leaf};
+  return {rows,offset,total:entries.length,leaf};
 }
 export class SessionManagement {
   private ticket?:Ticket;
@@ -88,7 +88,7 @@ export class SessionManagement {
     const ctx=this.context();
     const manager=ctx.sessionManager;
     const command=typeof this.pi.getCommands==="function" && typeof this.pi.sendUserMessage==="function" &&
-      this.pi.getCommands().some(c=>c.name===SESSION_COMMAND);
+      this.pi.getCommands().filter(c=>c.name===SESSION_COMMAND&&c.source==="extension").length===1;
     return {history:typeof manager.getSessionDir==="function",tree:typeof manager.getEntries==="function"&&typeof manager.getLeafId==="function",
       lifecycle:command,export:typeof manager.getBranch==="function",close:command};
   }
@@ -111,9 +111,10 @@ export class SessionManagement {
     const files=await this.files();
     if(!this.available()||this.context().sessionManager.getSessionId()!==current) throw Error("Session changed; refresh first");
     const active=this.activeSessions();
-    const rows:SessionRow[]=files.filter(f=>identifier(f.id)).map(f=>({id:f.id,name:clip(f.name,160)||clip(f.firstMessage,160)||"Untitled session",
-      modified:f.modified.toISOString(),messageCount:f.messageCount,firstMessage:clip(f.firstMessage,180),active:active.has(f.id),current:f.id===current}));
-    return {sessionId:current,rows:rows.slice(offset,offset+PAGE_SIZE),offset,total:rows.length};
+    const eligible=files.filter(f=>identifier(f.id));
+    const rows:SessionRow[]=eligible.slice(offset,offset+PAGE_SIZE).map(f=>({id:f.id,name:clip(f.name,160)||clip(f.firstMessage,160)||"Untitled session",
+      modified:f.modified.toISOString(),messageCount:f.messageCount,active:active.has(f.id),current:f.id===current}));
+    return {sessionId:current,rows,offset,total:eligible.length};
   }
   async perform(action:Exclude<SessionAction,typeof SESSION_READS[number]>,raw?:string):Promise<unknown> {
     if (!this.available()||this.pending) throw Error("Session operation unavailable");
@@ -134,7 +135,7 @@ export class SessionManagement {
         lines.push(line);
       }
       const root=await realpath(ctx.cwd);
-      if(!this.available()||this.context().sessionManager.getSessionId()!==args.sessionId) throw Error("Session changed; refresh first");
+      if(!this.available()||!ctx.isIdle()||ctx.hasPendingMessages()||!ctx.isProjectTrusted()||this.context().sessionManager.getSessionId()!==args.sessionId) throw Error("Session changed; refresh first");
       const name="gentle-session-"+randomUUID()+".md";
       await writeFile(join(root,name),lines.join("\n"),{flag:"wx",mode:0o600});
       return {accepted:true,file:name,format:"markdown"};
@@ -190,7 +191,7 @@ export class SessionManagement {
             dirname(ticket.path)!==await realpath(ctx.sessionManager.getSessionDir())){this.finish(ticket,"cancelled","Session not found");return true;}
       }
       // Recheck after filesystem awaits before asking the owner to change sessions.
-      if(!this.available()||!ctx.isIdle()||ctx.hasPendingMessages()||ctx.sessionManager.getSessionId()!==args.sessionId){this.finish(ticket,"cancelled");return true;}
+      if(!this.available()||!ctx.isIdle()||ctx.hasPendingMessages()||!ctx.isProjectTrusted()||ctx.sessionManager.getSessionId()!==args.sessionId||(action==="session_resume"&&this.activeSessions().has(args.target!))){this.finish(ticket,"cancelled");return true;}
       if(action==="session_close"){ctx.shutdown();this.finish(ticket,"completed");return true;}
       const result=action==="session_new"?await ctx.newSession()
         :action==="session_resume"?await ctx.switchSession(ticket.path!)
