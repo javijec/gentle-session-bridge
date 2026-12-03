@@ -9,3 +9,6 @@ Protocol:
 - session_fork: {sessionId,target,position?} (user entry ID).
 - session_navigate: {sessionId,target,summarize?} (entry ID).
 - lifecycle response {accepted:true,pending:true,action}; state has sessionOperation; export returns relative file name.
+
+## Stage 14 closure (development)
+Status: provisionally closed by maintainer request on `feat/14-session-management`; not merged to main. The typed session operations and lifecycle test sources are implemented. Full package validation and real-host interoperability have not been confirmed at closure. In particular, verify Windows independent launch, owner cancellation, session replacement, disconnect/reconnect and duplicate-session protection before release. GPUI currently requires manual selection of the replacement runtime after New, Resume or Fork. Export is text Markdown on the remote host, and history remains project-scoped. Non-bridge processes cannot be reliably detected by the registry. No automatic mutation retries or arbitrary commands are introduced.
