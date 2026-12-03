@@ -60,8 +60,10 @@ function reportedLimits(value: unknown) {
       if (!isObject(limit) || !Array.isArray(limit.windows)) return [];
       return limit.windows.flatMap(window => {
         if (!isObject(window)) return [];
-        const reset = number(window.resetAt);
+        const reset = number(window.resetAt), fetched = number(provider.fetchedAt);
         return [{provider: provider.provider, label: text(window.label) || text(limit.name), percent: window.usedPercent,
+          plan: provider.plan, status: provider.status, windowSeconds: window.windowSeconds,
+          ...(fetched === undefined ? {} : {fetchedAt: fetched < 1e12 ? fetched * 1000 : fetched}),
           ...(reset === undefined ? {} : {resetAt: reset < 1e12 ? reset * 1000 : reset})}];
       });
     });

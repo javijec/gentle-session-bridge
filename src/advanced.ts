@@ -18,7 +18,7 @@ export function isAdvancedRequest(v: unknown): v is AdvancedRequest {
     (v.value === undefined || (typeof v.value === "string" && Buffer.byteLength(v.value) <= (v.action === "write_file" ? 32000 : 2048) && !v.value.includes("\0")));
 }
 
-export interface ModelChoice { provider: string; id: string; name: string; reasoning: boolean }
+export interface ModelChoice { provider: string; id: string; name: string; reasoning: boolean; contextWindow?: number }
 export interface AdvancedHost {
   state(): { models: ModelChoice[]; model: string | null; effort: string | null; levels: string[]; commands: string[]; context: { tokens?: number | null; contextWindow?: number; percent?: number | null } | null; usage?: import("./remote-ui.ts").UsageTotals | null; planLimits?: import("./remote-ui.ts").PlanLimit[]; dialog?: import("./remote-ui.ts").PendingDialog | null; hostPrompt?: { kind: string; title?: string } | null };
   stateDetails?(): Promise<Partial<ReturnType<AdvancedHost["state"]>>>;

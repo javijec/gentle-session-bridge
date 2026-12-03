@@ -22,13 +22,17 @@ export function sessionUsage(entries: readonly unknown[]): UsageTotals | null {
   return found ? { ...totals, cost: costKnown ? totals.cost : null } : null;
 }
 
-export interface PlanLimit { provider: string; label: string; percent: number; resetAt?: number }
+export interface PlanLimit { provider: string; label: string; percent: number; resetAt?: number; plan?: string; fetchedAt?: number; windowSeconds?: number; status?: string }
 export function parsePlanLimits(value: unknown): PlanLimit[] {
   if (!Array.isArray(value)) return [];
   return value.slice(0, 20).flatMap(item => {
     if (!isObject(item) || typeof item.provider !== "string" || typeof item.label !== "string" ||
         typeof item.percent !== "number" || !Number.isFinite(item.percent) || item.percent < 0 || item.percent > 100) return [];
     return [{ provider: item.provider.slice(0, 80), label: item.label.slice(0, 120), percent: item.percent,
+      ...(typeof item.plan === "string" && item.plan.trim() ? {plan: item.plan.slice(0,80)} : {}),
+      ...(typeof item.fetchedAt === "number" && Number.isSafeInteger(item.fetchedAt) && item.fetchedAt > 0 ? {fetchedAt:item.fetchedAt} : {}),
+      ...(typeof item.windowSeconds === "number" && Number.isFinite(item.windowSeconds) && item.windowSeconds > 0 ? {windowSeconds:item.windowSeconds} : {}),
+      ...(typeof item.status === "string" ? {status:item.status.slice(0,40)} : {}),
       ...(typeof item.resetAt === "number" && Number.isSafeInteger(item.resetAt) && item.resetAt > 0 ? { resetAt: item.resetAt } : {}) }];
   });
 }
