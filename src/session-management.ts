@@ -77,11 +77,17 @@ export class SessionManagement {
   private ticket?:Ticket;
   private closed=false;
   private operation?:Operation;
-  constructor(private readonly pi:Pick<ExtensionAPI,"getCommands"|"sendUserMessage">,
-    private readonly context:()=>ExtensionContext,
-    private readonly admitted:()=>boolean,
-    private readonly activeSessions:()=>Set<string>,
-    private readonly discover?:()=>Promise<SessionFile[]>) {}
+  private readonly pi:Pick<ExtensionAPI,"getCommands"|"sendUserMessage">;
+  private readonly context:()=>ExtensionContext;
+  private readonly admitted:()=>boolean;
+  private readonly activeSessions:()=>Set<string>;
+  private readonly discover?:()=>Promise<SessionFile[]>;
+  constructor(pi:Pick<ExtensionAPI,"getCommands"|"sendUserMessage">,
+    context:()=>ExtensionContext, admitted:()=>boolean,
+    activeSessions:()=>Set<string>, discover?:()=>Promise<SessionFile[]>) {
+    this.pi=pi; this.context=context; this.admitted=admitted;
+    this.activeSessions=activeSessions; this.discover=discover;
+  }
   get pending():boolean { return !!this.ticket; }
   get latest():Operation|undefined { return this.operation; }
   get capabilities() {
